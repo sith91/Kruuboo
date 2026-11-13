@@ -1,6 +1,6 @@
 """
 LiteRT-LM Model Downloader
-Downloads Gemma 4 E2B-IT model from HuggingFace for local inference.
+Downloads Gemma 2 2B-IT model from HuggingFace for local inference.
 """
 import os
 import sys
@@ -8,54 +8,72 @@ import urllib.request
 import json
 
 MODEL_DIR = os.path.expanduser("~/.cache/litert-lm")
-DEFAULT_MODEL_NAME = "gemma-4-E2B-it"
+DEFAULT_MODEL_NAME = "gemma-2-2b-it"
 
-# HuggingFace repo for the model
-HF_REPO = "litert-community/gemma-4-E2B-it-litert-lm"
-HF_API_URL = f"https://huggingface.co/api/models/{HF_REPO}"
+# HuggingFace repository candidates for Gemma LiteRT models
+HF_REPOS = [
+    "litert-community/gemma-2-2b-it-litert-lm",
+    "google/gemma-2-2b-it",
+    "litert-community/gemma-2-2b-it-gpu-litert-lm",
+]
 
 def get_model_path():
     """Return the path where the model is/should be stored."""
+    if os.path.exists(MODEL_DIR):
+        for f in os.listdir(MODEL_DIR):
+            if f.endswith(".litertlm") and not f.endswith(".downloading"):
+                p = os.path.join(MODEL_DIR, f)
+                if os.path.getsize(p) > 10_000_000:
+                    return p
     return os.path.join(MODEL_DIR, f"{DEFAULT_MODEL_NAME}.litertlm")
 
 def model_exists():
     """Check if the model is already downloaded."""
     path = get_model_path()
-    return os.path.exists(path) and os.path.getsize(path) > 100_000_000  # >100MB sanity check
+    return os.path.exists(path) and os.path.getsize(path) > 10_000_000  # >10MB sanity check
 
 def _get_download_url():
     """Resolve the actual download URL from HuggingFace API."""
-    # Preferred filenames in priority order (GPU for Metal acceleration on macOS)
-    preferred = ["gemma-4-E2B-it-gpu.litertlm", "gemma-4-E2B-it.litertlm"]
-    try:
-        req = urllib.request.Request(HF_API_URL, headers={"User-Agent": "Kruuboo/1.0"})
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            data = json.loads(resp.read().decode())
-            siblings = data.get("siblings", [])
-            filenames = [f.get("rfilename", "") for f in siblings]
-            # Try preferred files first
-            for pref in preferred:
-                if pref in filenames:
-                    return f"https://huggingface.co/{HF_REPO}/resolve/main/{pref}"
-            # Fallback to any .litertlm
-            for fname in filenames:
-                if fname.endswith(".litertlm"):
-                    return f"https://huggingface.co/{HF_REPO}/resolve/main/{fname}"
-    except Exception as e:
-        print(f"[LiteRT Downloader] Failed to query HF API: {e}")
+    preferred = [
+        "gemma-2-2b-it-gpu.litertlm",
+        "gemma-2-2b-it.litertlm",
+        "gemma-2-2b-it-cpu.litertlm",
+        "model.litertlm"
+    ]
     
-    # Fallback — try the GPU filename directly
-    return f"https://huggingface.co/{HF_REPO}/resolve/main/gemma-4-E2B-it-gpu.litertlm"
+    for repo in HF_REPOS:
+        try:
+            api_url = f"https://huggingface.co/api/models/{repo}"
+            req = urllib.request.Request(api_url, headers={"User-Agent": "Kruuboo/1.0"})
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                data = json.loads(resp.read().decode())
+                siblings = data.get("siblings", [])
+                filenames = [f.get("rfilename", "") for f in siblings]
+                
+                for pref in preferred:
+                    if pref in filenames:
+                        return f"https://huggingface.co/{repo}/resolve/main/{pref}"
+                        
+                for fname in filenames:
+                    if fname.endswith(".litertlm"):
+                        return f"https://huggingface.co/{repo}/resolve/main/{fname}"
+        except Exception as e:
+            print(f"[LiteRT Downloader] Query failed for {repo}: {e}")
+            continue
+
+    # Fallback to direct candidate URL
+    return f"https://huggingface.co/{HF_REPOS[0]}/resolve/main/gemma-2-2b-it.litertlm"
 
 def download_model(progress_callback=None):
     """
-    Download the Gemma 4 E2B model.
+    Download the Gemma 2 2B model.
     progress_callback(downloaded_bytes, total_bytes) is called periodically.
     Returns the model path on success, None on failure.
     """
     if model_exists():
-        print(f"[LiteRT Downloader] Model already exists at {get_model_path()}")
-        return get_model_path()
+        p = get_model_path()
+        print(f"[LiteRT Downloader] Model already exists at {p}")
+        return p
     
     os.makedirs(MODEL_DIR, exist_ok=True)
     url = _get_download_url()
@@ -105,6 +123,6 @@ if __name__ == "__main__":
     if model_exists():
         print(f"Model already downloaded: {get_model_path()}")
     else:
-        print("Starting Gemma 4 E2B-IT download...")
+        print(f"Starting Gemma 2 2B-IT download...")
         result = download_model()
         sys.exit(0 if result else 1)

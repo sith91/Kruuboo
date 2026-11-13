@@ -31,7 +31,10 @@ contextBridge.exposeInMainWorld('aiBackend', {
   hideOrb: () => ipcRenderer.send('hide-orb-window'),
   showOrb: () => ipcRenderer.send('show-orb-window'),
   setOrbStatus: (status) => ipcRenderer.send('set-orb-status', status),
-  onVoiceTrigger: (callback) => ipcRenderer.on('trigger-voice-listen', () => callback()),
+  onVoiceTrigger: (callback) => {
+    ipcRenderer.removeAllListeners('trigger-voice-listen');
+    ipcRenderer.on('trigger-voice-listen', () => callback());
+  },
   notifySettingsUpdated: (data) => ipcRenderer.send('settings-updated', data),
   onSettingsUpdated: (callback) => {
     ipcRenderer.removeAllListeners('refresh-settings');
@@ -53,5 +56,6 @@ contextBridge.exposeInMainWorld('aiBackend', {
   setActivePersona: (id) => ipcRenderer.invoke('persona-set-active', id),
   savePersona: (persona) => ipcRenderer.invoke('persona-save', persona),
   deletePersona: (id) => ipcRenderer.invoke('persona-delete', id),
-  runCommand: (cmd) => ipcRenderer.invoke('run-command', cmd)
+  runCommand: (cmd) => ipcRenderer.invoke('run-command', cmd),
+  proposeCommands: (query) => ipcRenderer.invoke('propose-commands', query)
 });

@@ -17,6 +17,8 @@ python_backend/*.pyc
 python_backend/vosk-model-*/
 python_backend/voices/
 python_backend/assets/assistant_avatar.png
+python_backend/assets/piper_voices/
+python_backend/workspace/
 
 # Node / Electron
 electron_app/node_modules/

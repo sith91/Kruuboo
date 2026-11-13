@@ -34,7 +34,7 @@ class OverlayService {
 
   /// Launch the floating overlay assistant
   Future<bool> showFloatingOverlay({
-    int width = 240,
+    int width = 210,
     int height = 240,
     bool enableDrag = true,
   }) async {
@@ -49,7 +49,7 @@ class OverlayService {
         enableDrag: enableDrag,
         overlayTitle: "Kruuboo Floating Assistant",
         overlayContent: "Kruuboo is running in the background",
-        flag: OverlayFlag.defaultFlag,
+        flag: OverlayFlag.focusPointer,
         visibility: NotificationVisibility.visibilityPublic,
         positionGravity: PositionGravity.auto,
         height: height,

@@ -2,7 +2,7 @@ import os
 from dotenv import load_dotenv
 load_dotenv()
 
-from tools.system_tools import open_application, close_application, take_note, manage_files, get_time, get_weather, get_system_stats, control_media, messaging_tool, make_call, set_alarm, read_sms_messages
+from tools.system_tools import open_application, close_application, conduct_app_activity, take_note, manage_files, get_time, get_weather, get_system_stats, control_media, messaging_tool, make_call, set_alarm, read_sms_messages
 from plugins.universal_search import universal_research
 from plugins.local_intelligence import LocalIntelligencePlugin
 from agents.intent_parser import IntentParser
@@ -46,21 +46,107 @@ LOCALE_LANGUAGE_MAP = {
     "ta": "Tamil",
 }
 
-def format_api_error(e: Exception, provider: str) -> str:
+from agents.provider_registry import (
+    find_provider,
+    resolve_api_key,
+    resolve_model_name,
+    get_billing_portal,
+    is_cloud_provider,
+    _REGISTERED_PROVIDERS,
+    ProviderConfig
+)
+
+def _resolve_gemini_model(model_name: str) -> str:
+    if not model_name:
+        return "gemini-2.5-flash"
+    if model_name.startswith("gemini"):
+        return model_name
+    return "gemini-2.5-flash"
+
+def _resolve_kimi_model(model_name: str) -> str:
+    if not model_name:
+        return "moonshot-v1-8k"
+    m = model_name.lower()
+    if "moonshot" in m or "kimi" in m:
+        return model_name
+    return "moonshot-v1-8k"
+
+def _get_env_api_key(provider: str) -> str:
+    return resolve_api_key(provider)
+
+def format_api_error(e: Exception, provider: str, model: str = "") -> str:
     err_str = str(e)
-    if any(term in err_str.lower() for term in ["402", "insufficient balance", "insufficient_balance", "payment required"]):
-        prov_lower = provider.lower()
-        if "deepseek" in prov_lower:
-            return "Your DeepSeek API account balance is insufficient (Error 402 - Insufficient Balance). Please top up your account at platform.deepseek.com or switch to a local model in Settings."
-        elif "openai" in prov_lower:
-            return "Your OpenAI API account balance is insufficient (Error 402 - Insufficient Balance). Please top up your account at platform.openai.com or switch to a local model in Settings."
-        elif "anthropic" in prov_lower:
-            return "Your Anthropic API account balance is insufficient (Error 402 - Insufficient Balance). Please top up your account at console.anthropic.com or switch to a local model in Settings."
-        elif "gemini" in prov_lower:
-            return "Your Gemini API/Google Cloud Billing account balance is insufficient (Error 402). Please check your settings at aistudio.google.com or Google Cloud Console."
-        else:
-            return f"API account balance is insufficient (Error 402). Please check payment/billing settings for the provider '{provider}'."
-    return f"Research Error: {e}"
+    err_lower = err_str.lower()
+    prov_name = provider.capitalize() if provider else "AI Provider"
+    model_name = model if model else "the selected model"
+
+    # 1. 404 / Model Not Found / Unsupported Model
+    if any(k in err_lower for k in ["404", "not found", "does not exist", "not supported for generatecontent", "model_not_found"]):
+        return (
+            f"⚠️ **Model Unavailable (404)**\n\n"
+            f"The model `{model_name}` was not found or is no longer supported on {prov_name}.\n\n"
+            f"💡 **Suggested Fix**: Open **Settings > Engine** and switch to an active model (such as **Gemini 2.5 Flash**, **GPT-4o Mini**, or an **Offline Local Model**)."
+        )
+
+    # 2. 503 / High Demand / Capacity / Server Unavailable
+    if any(k in err_lower for k in ["503", "high demand", "temporarily unavailable", "overloaded", "capacity", "service unavailable"]):
+        return (
+            f"⚠️ **Service Overloaded (503)**\n\n"
+            f"{prov_name}'s servers are temporarily experiencing high demand spikes.\n\n"
+            f"💡 **Suggested Fix**: Please try again in a few moments, or temporarily switch to **OpenAI (GPT-4o Mini)**, **DeepSeek**, **Kimi (Moonshot)**, or **Local Offline Engine** in **Settings > Engine**."
+        )
+
+    # 3. 429 / Rate Limit / Quota Exceeded
+    if any(k in err_lower for k in ["429", "rate limit", "resource_exhausted", "too many requests", "quota"]):
+        return (
+            f"⚠️ **Rate Limit Reached (429)**\n\n"
+            f"The request limit or quota for {prov_name} has been reached.\n\n"
+            f"💡 **Suggested Fix**: Wait a few moments before trying again, or switch to another provider or **Offline Local Model** in **Settings > Engine**."
+        )
+
+    # 4. 402 / Insufficient Balance / Billing / Credits Exhausted
+    if any(k in err_lower for k in ["402", "insufficient balance", "insufficient_balance", "payment required", "billing"]):
+        portal = get_billing_portal(prov_name)
+        return (
+            f"⚠️ **Insufficient Balance (402)**\n\n"
+            f"Your {prov_name} account balance is exhausted.\n\n"
+            f"💡 **Suggested Fix**: Top up your account at `{portal}`, or switch to a free tier or **Local Offline Engine** in **Settings > Engine**."
+        )
+        return (
+            f"⚠️ **Insufficient Balance (402)**\n\n"
+            f"Your {prov_name} account balance is exhausted.\n\n"
+            f"💡 **Suggested Fix**: Top up your account at `{portal}`, or switch to a free tier or **Local Offline Engine** in **Settings > Engine**."
+        )
+
+    # 5. 401 / 403 / Invalid API Key / Unauthorized
+    if any(k in err_lower for k in ["401", "403", "invalid api key", "unauthorized", "invalid_api_key", "forbidden", "permission_denied"]):
+        return (
+            f"⚠️ **Authentication Failed (401/403)**\n\n"
+            f"The API key for {prov_name} is missing, invalid, or expired.\n\n"
+            f"💡 **Suggested Fix**: Verify and update your API key in **Settings > Engine**, or select a Local Model that doesn't require an API key."
+        )
+
+    # 6. Local Server / Connection Refused (Ollama / Local LLM)
+    if any(k in err_lower for k in ["connection refused", "failed to establish a new connection", "localhost:11434", "127.0.0.1:11434"]):
+        return (
+            f"⚠️ **Local Model Offline**\n\n"
+            f"Could not connect to the local model service (Ollama).\n\n"
+            f"💡 **Suggested Fix**: Ensure Ollama is running (`ollama serve`), or switch to a Cloud Provider in **Settings > Engine**."
+        )
+
+    # 7. Timeout
+    if any(k in err_lower for k in ["timeout", "timed out"]):
+        return (
+            f"⚠️ **Request Timed Out**\n\n"
+            f"The response from {prov_name} took too long to complete.\n\n"
+            f"💡 **Suggested Fix**: Check your network connection or switch to a faster model (such as **Gemini 2.5 Flash** or **GPT-4o Mini**) in **Settings > Engine**."
+        )
+
+    return (
+        f"⚠️ **AI Service Error**\n\n"
+        f"{prov_name} error: {err_str}\n\n"
+        f"💡 **Suggestion**: Try switching models or providers in **Settings > Engine** if this error continues."
+    )
 
 def extract_and_save_facts_rules(query: str):
     import re
@@ -253,7 +339,21 @@ def handle_user_query(
         pending_platform_queries[chat_id] = None
 
     if action_intent:
-        if action_intent == "open_app":
+        if action_intent == "app_activity":
+            if isinstance(target_val, dict):
+                app_name = target_val.get("app", "")
+                act = target_val.get("action", "")
+                details = target_val.get("details", "")
+                tool_result = conduct_app_activity(app_name, act, details)
+                action = f"app_activity: {app_name} -> {act}"
+            else:
+                tool_result = open_application(str(target_val))
+                action = f"open_app: {target_val}"
+        elif action_intent == "book_hotel":
+            url = f"https://www.booking.com/searchresults.html?ss={str(target_val).replace(' ', '+')}"
+            tool_result = open_application(url)
+            action = f"browser_book_hotel: {target_val}"
+        elif action_intent == "open_app":
             tool_result = open_application(target_val)
             action = f"open_app: {target_val}"
         elif action_intent == "close_app":
@@ -410,7 +510,7 @@ def handle_user_query(
         action = "universal_web_research"
 
     # Short-circuit for system-level actions that don't need LLM synthesis
-    short_circuit_actions = ["open_app", "close_app", "save_note", "get_time", "get_weather", "get_system_stats", "media_", "save_memory", "iot_", "file_", "make_call", "set_alarm", "read_sms"]
+    short_circuit_actions = ["browser_", "app_activity", "open_app", "close_app", "save_note", "get_time", "get_weather", "get_system_stats", "media_", "save_memory", "iot_", "file_", "make_call", "set_alarm", "read_sms"]
     if any(action.startswith(prefix) for prefix in short_circuit_actions):
         memory.add_message(chat_id, "user", query)
         memory.add_message(chat_id, "assistant", str(tool_result))
@@ -455,50 +555,62 @@ def handle_user_query(
     messages.append({"role": "user", "content": query})
 
     try:
-        env_api_key = os.getenv("OPENAI_API_KEY")
+        provider_cfg = find_provider(provider)
+        env_api_key = resolve_api_key(provider, api_key)
         final_api_key = api_key if api_key else env_api_key
 
-        if provider.lower() == "openai" and final_api_key:
-            from openai import OpenAI
-            client = OpenAI(api_key=final_api_key)
-            completion = client.chat.completions.create(model=model, messages=messages)
-            response_text = completion.choices[0].message.content
-        elif provider.lower() == "deepseek" and final_api_key:
-            from openai import OpenAI
-            client = OpenAI(api_key=final_api_key, base_url="https://api.deepseek.com")
-            # DeepSeek V3 is "deepseek-chat"
-            completion = client.chat.completions.create(model="deepseek-chat", messages=messages)
-            response_text = completion.choices[0].message.content
-        elif provider.lower() == "xai" and final_api_key:
-            from openai import OpenAI
-            client = OpenAI(api_key=final_api_key, base_url="https://api.x.ai/v1")
-            completion = client.chat.completions.create(model="grok-beta", messages=messages)
-            response_text = completion.choices[0].message.content
-        elif provider.lower() == "anthropic" and final_api_key:
+        if provider.lower() == "anthropic" and final_api_key:
             import requests
-            # Simple direct POST for Anthropic
             anthropic_messages = []
             anth_system = ""
             for m in messages:
                 if m["role"] == "system": anth_system += m["content"] + "\n"
                 else: anthropic_messages.append(m)
-            
-            resp = requests.post(
+            target_model = resolve_model_name("anthropic", model)
+            r = requests.post(
                 "https://api.anthropic.com/v1/messages",
-                headers={
-                    "x-api-key": final_api_key,
-                    "anthropic-version": "2023-06-01",
-                    "content-type": "application/json"
-                },
-                json={
-                    "model": "claude-3-5-sonnet-20240620",
-                    "system": anth_system,
-                    "messages": anthropic_messages,
-                    "max_tokens": 1024
-                }
+                headers={"x-api-key": final_api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
+                json={"model": target_model, "system": anth_system, "messages": anthropic_messages, "max_tokens": 1024},
+                timeout=30
             )
-            data = resp.json()
+            data = r.json()
             response_text = data["content"][0]["text"] if "content" in data else f"Anthropic Error: {data}"
+        elif provider.lower() == "gemini" and final_api_key:
+            import requests
+            gem_model = _resolve_gemini_model(model)
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{gem_model}:generateContent?key={final_api_key}"
+            headers = {"Content-Type": "application/json"}
+            gem_contents = []
+            for m in messages:
+                if m["role"] == "system":
+                    continue
+                role = "user" if m["role"] == "user" else "model"
+                if gem_contents and gem_contents[-1]["role"] == role:
+                    gem_contents[-1]["parts"].append({"text": m["content"]})
+                else:
+                    gem_contents.append({"role": role, "parts": [{"text": m["content"]}]})
+            if not gem_contents:
+                gem_contents = [{"role": "user", "parts": [{"text": query}]}]
+            payload = {
+                "systemInstruction": {"parts": [{"text": system_prompt}]},
+                "contents": gem_contents
+            }
+            resp = requests.post(url, headers=headers, json=payload, timeout=30)
+            if resp.status_code == 200:
+                data = resp.json()
+                try:
+                    response_text = data["candidates"][0]["content"]["parts"][0]["text"]
+                except (KeyError, IndexError):
+                    response_text = f"Gemini Response parse error: {data}"
+            else:
+                raise Exception(f"Gemini API Error (Status {resp.status_code}): {resp.text}")
+        elif ((provider_cfg and provider_cfg.is_openai_compatible) or (is_cloud_provider(provider) and provider.lower() not in ["local", "litert", "gemma-litert", "llama-3", "mistral"])) and final_api_key:
+            from openai import OpenAI
+            base_url = provider_cfg.base_url if provider_cfg else None
+            target_model = resolve_model_name(provider, model)
+            client = OpenAI(api_key=final_api_key, base_url=base_url) if base_url else OpenAI(api_key=final_api_key)
+            completion = client.chat.completions.create(model=target_model, messages=messages)
+            response_text = completion.choices[0].message.content
         else:
             from agents.local_llm import LocalLLM
             # Use LocalIntelligencePlugin to format prompt (pass query for sensitive topic detection and target model architecture)
@@ -520,7 +632,7 @@ def handle_user_query(
         return response_text, action
 
     except Exception as e:
-        friendly_err = format_api_error(e, provider)
+        friendly_err = format_api_error(e, provider, model)
         return friendly_err, "error"
 
 async def stream_user_query(
@@ -532,7 +644,8 @@ async def stream_user_query(
     api_key: str = "",
     allow_web_search: bool = True,
     chat_id: str = "default",
-    feeling: str = "professional"
+    feeling: str = "professional",
+    custom_base_url: str = ""
 ):
     print(f"ASSISTANT: Starting stream query for '{query}' with provider {provider}")
     """
@@ -680,7 +793,21 @@ async def stream_user_query(
         pending_platform_queries[chat_id] = None
 
     if action_intent:
-        if action_intent == "open_app":
+        if action_intent == "app_activity":
+            if isinstance(target_val, dict):
+                app_name = target_val.get("app", "")
+                act = target_val.get("action", "")
+                details = target_val.get("details", "")
+                tool_result = conduct_app_activity(app_name, act, details)
+                action = f"app_activity: {app_name} -> {act}"
+            else:
+                tool_result = open_application(str(target_val))
+                action = f"open_app: {target_val}"
+        elif action_intent == "book_hotel":
+            url = f"https://www.booking.com/searchresults.html?ss={str(target_val).replace(' ', '+')}"
+            tool_result = open_application(url)
+            action = f"browser_book_hotel: {target_val}"
+        elif action_intent == "open_app":
             tool_result = open_application(target_val)
             action = f"open_app: {target_val}"
         elif action_intent == "close_app":
@@ -806,7 +933,7 @@ async def stream_user_query(
         action = "universal_web_research"
 
     # Short-circuit for system-level actions that don't need LLM synthesis
-    short_circuit_actions = ["open_app", "close_app", "save_note", "get_time", "get_weather", "get_system_stats", "media_", "new_chat", "save_memory", "file_", "make_call", "set_alarm", "read_sms"]
+    short_circuit_actions = ["browser_", "app_activity", "open_app", "close_app", "save_note", "get_time", "get_weather", "get_system_stats", "media_", "new_chat", "save_memory", "file_", "make_call", "set_alarm", "read_sms"]
     if any(action.startswith(prefix) for prefix in short_circuit_actions):
         memory.add_message(chat_id, "user", query)
         memory.add_message(chat_id, "assistant", str(tool_result))
@@ -857,27 +984,59 @@ async def stream_user_query(
 
     full_response = ""
     try:
-        env_api_key = os.getenv("OPENAI_API_KEY")
+        provider_cfg = find_provider(provider)
+        env_api_key = resolve_api_key(provider, api_key)
         final_api_key = api_key if api_key else env_api_key
 
-        if provider.lower() == "openai" and final_api_key:
+        if ((provider_cfg and provider_cfg.is_openai_compatible) or (is_cloud_provider(provider) and provider.lower() not in ["anthropic", "gemini", "local", "litert", "gemma-litert", "llama-3", "mistral"])) and final_api_key:
             from openai import OpenAI
-            client = OpenAI(api_key=final_api_key)
-            stream = client.chat.completions.create(model=model, messages=messages, stream=True)
+            base_url = provider_cfg.base_url if provider_cfg else None
+            target_model = resolve_model_name(provider, model)
+            client = OpenAI(api_key=final_api_key, base_url=base_url) if base_url else OpenAI(api_key=final_api_key)
+            stream = client.chat.completions.create(model=target_model, messages=messages, stream=True)
             for chunk in stream:
                 token = chunk.choices[0].delta.content or ""
                 full_response += token
                 yield json.dumps({"token": token, "action": action}) + "\n"
-        elif provider.lower() in ["deepseek", "xai"] and final_api_key:
-            from openai import OpenAI
-            base_url = "https://api.deepseek.com" if provider.lower() == "deepseek" else "https://api.x.ai/v1"
-            model_name = "deepseek-chat" if provider.lower() == "deepseek" else "grok-beta"
-            client = OpenAI(api_key=final_api_key, base_url=base_url)
-            stream = client.chat.completions.create(model=model_name, messages=messages, stream=True)
-            for chunk in stream:
-                token = chunk.choices[0].delta.content or ""
-                full_response += token
-                yield json.dumps({"token": token, "action": action}) + "\n"
+        elif provider.lower() == "gemini" and final_api_key:
+            import requests
+            gem_model = _resolve_gemini_model(model)
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{gem_model}:streamGenerateContent?alt=sse&key={final_api_key}"
+            headers = {"Content-Type": "application/json"}
+            gem_contents = []
+            for m in messages:
+                if m["role"] == "system":
+                    continue
+                role = "user" if m["role"] == "user" else "model"
+                if gem_contents and gem_contents[-1]["role"] == role:
+                    gem_contents[-1]["parts"].append({"text": m["content"]})
+                else:
+                    gem_contents.append({"role": role, "parts": [{"text": m["content"]}]})
+            if not gem_contents:
+                gem_contents = [{"role": "user", "parts": [{"text": query}]}]
+            payload = {
+                "systemInstruction": {"parts": [{"text": system_prompt}]},
+                "contents": gem_contents
+            }
+            resp = requests.post(url, headers=headers, json=payload, stream=True, timeout=30)
+            if resp.status_code == 200:
+                for line in resp.iter_lines():
+                    if line:
+                        decoded_line = line.decode('utf-8') if isinstance(line, bytes) else line
+                        if decoded_line.startswith("data: "):
+                            json_str = decoded_line[6:].strip()
+                            if json_str:
+                                try:
+                                    chunk_data = json.loads(json_str)
+                                    parts = chunk_data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                                    if parts and "text" in parts[0]:
+                                        token = parts[0]["text"]
+                                        full_response += token
+                                        yield json.dumps({"token": token, "action": action}) + "\n"
+                                except Exception as err:
+                                    print(f"Gemini stream chunk parse warning: {err}")
+            else:
+                raise Exception(f"Gemini API Error (Status {resp.status_code}): {resp.text}")
         elif provider.lower() == "anthropic" and final_api_key:
             # For simplicity, fallback to non-streaming or basic implementation
             import requests
@@ -897,43 +1056,23 @@ async def stream_user_query(
             yield json.dumps({"token": full_response, "action": action}) + "\n"
         else:
             from agents.local_llm import LocalLLM
+            from plugins.local_intelligence import StreamCleaner
             # Use LocalIntelligencePlugin for prompt formatting matching target architecture
             prompt_str = LocalIntelligencePlugin.format_phi3_prompt(system_prompt, messages, query, model_name=model)
-            
-            stop_markers = LocalIntelligencePlugin.STOP_MARKERS
-            buffer = ""
+            cleaner = StreamCleaner(stop_markers=LocalIntelligencePlugin.STOP_MARKERS)
+
             for token in LocalLLM.generate_stream(prompt_str, model_name=model):
-                buffer += token
-                
-                # Check for full stop marker or note prefix
-                if any(marker in buffer for marker in stop_markers):
+                safe_chunk = cleaner.push(token)
+                if safe_chunk:
+                    full_response += safe_chunk
+                    yield json.dumps({"token": safe_chunk, "action": action}) + "\n"
+                if cleaner.is_stopped():
                     break
-                    
-                # Check for partial stop marker at the end of buffer
-                is_partial = False
-                for marker in stop_markers:
-                    for i in range(1, len(marker)):
-                        if buffer.endswith(marker[:i]):
-                            is_partial = True
-                            break
-                    if is_partial: break
-                    
-                if not is_partial:
-                    full_response += buffer
-                    yield json.dumps({"token": buffer, "action": action}) + "\n"
-                    buffer = ""
-                    
-            if buffer:
-                earliest_idx = len(buffer)
-                for marker in stop_markers:
-                    idx = buffer.find(marker)
-                    if idx != -1 and idx < earliest_idx:
-                        earliest_idx = idx
-                
-                safe_tail = buffer[:earliest_idx]
-                if safe_tail:
-                    full_response += safe_tail
-                    yield json.dumps({"token": safe_tail, "action": action}) + "\n"
+
+            safe_tail = cleaner.flush()
+            if safe_tail:
+                full_response += safe_tail
+                yield json.dumps({"token": safe_tail, "action": action}) + "\n"
 
             # Post-clean full_response to eliminate any leaked meta commentary
             full_response = LocalIntelligencePlugin.clean_local_response(full_response)
@@ -951,5 +1090,5 @@ async def stream_user_query(
         yield json.dumps({"action": "stream_done", "full_response": full_response}) + "\n"
 
     except Exception as e:
-        friendly_err = format_api_error(e, provider)
+        friendly_err = format_api_error(e, provider, model)
         yield json.dumps({"token": friendly_err, "action": "error"}) + "\n"

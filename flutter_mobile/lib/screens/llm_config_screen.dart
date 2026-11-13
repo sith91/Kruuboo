@@ -20,12 +20,18 @@ class _LLMConfigScreenState extends State<LLMConfigScreen> {
   final _systemPromptController = TextEditingController();
   String _objectRecognitionMode = "cloud";
 
-  final List<String> _providers = ['OpenAI', 'Claude', 'Deepseek', 'Grok', 'Local'];
+  final List<String> _providers = ['OpenAI', 'Claude', 'Deepseek', 'Gemini', 'Grok', 'Kimi', 'Groq', 'OpenRouter', 'Mistral', 'Custom', 'Local'];
   final Map<String, List<String>> _modelsPerProvider = {
     'OpenAI': ['gpt-4-turbo', 'gpt-4o', 'gpt-3.5-turbo'],
     'Claude': ['claude-opus-4-5', 'claude-sonnet-4-5', 'claude-3-haiku'],
     'Deepseek': ['deepseek-chat', 'deepseek-coder'],
-    'Grok': ['grok-3', 'grok-3-mini'],
+    'Gemini': ['gemini-2.5-flash', 'gemini-1.5-flash', 'gemini-1.5-pro'],
+    'Grok': ['grok-3', 'grok-3-mini', 'grok-beta'],
+    'Kimi': ['moonshot-v1-8k', 'moonshot-v1-32k', 'moonshot-v1-128k', 'kimi-latest'],
+    'Groq': ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'mixtral-8x7b-32768'],
+    'OpenRouter': ['auto', 'anthropic/claude-3.5-sonnet', 'openai/gpt-4o', 'deepseek/deepseek-r1'],
+    'Mistral': ['mistral-large-latest', 'mistral-medium-latest', 'mistral-small-latest', 'codestral-latest'],
+    'Custom': ['custom-model'],
     'Local': ['llama3', 'mistral', 'phi3'],
   };
 

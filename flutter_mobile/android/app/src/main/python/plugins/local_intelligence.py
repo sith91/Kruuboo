@@ -1,3 +1,4 @@
+import os
 import re
 
 SYS_OPEN = "<|system|>"
@@ -15,9 +16,11 @@ class LocalIntelligencePlugin:
     STOP_MARKERS = [
         "<|end|>", "<|user|>", "<|assistant|>", "<|system|>", "<|endoftext|>",
         "<end_of_turn>", "<start_of_turn>", "<|eot_id|>", "<|start_header_id|>",
+        "</assistant>", "</user>", "</system>",
         "\nUser:", "\nuser:", "\nHuman:", "\nhuman:", "\nAI:", "\nai:",
         "\nAssistant:", "\nassistant:", "\nNote:", "\n(Note:", "\n(Explanation:",
-        "== END", "== END OF", "\n---"
+        "\nExplanation:", "== END", "== END OF", "\n---",
+        "[MEMORIZE:", "[memorize:", "(Note:", "(note:", "Note:", "(Explanation:"
     ]
 
     @staticmethod
@@ -39,6 +42,44 @@ class LocalIntelligencePlugin:
         return query
 
     @staticmethod
+    def resolve_target_architecture(model_name: str = "") -> str:
+        """
+        Dynamically determine the active local model architecture (gemma, llama3, mistral, phi3)
+        even if a generic model name like 'gpt-3.5-turbo' or 'local' is passed.
+        """
+        m = str(model_name or "").lower()
+        if any(k in m for k in ["gemma", "litert"]):
+            return "gemma"
+        if any(k in m for k in ["llama-3", "llama3"]):
+            return "llama3"
+        if any(k in m for k in ["mistral", "mixtral"]):
+            return "mistral"
+        if any(k in m for k in ["phi-3", "phi3", "phi"]):
+            return "phi3"
+
+        # Check the currently active LocalLLM engine info
+        try:
+            from agents.local_llm import LocalLLM, DEFAULT_MODEL_PATH, FALLBACK_MODEL_PATH
+            info = LocalLLM.get_engine_info()
+            eng = info.get("engine", "")
+            if eng == "litert" or info.get("litert_available"):
+                return "gemma"
+            elif eng == "llamacpp" or info.get("gguf_available"):
+                p = DEFAULT_MODEL_PATH if os.path.exists(DEFAULT_MODEL_PATH) else FALLBACK_MODEL_PATH
+                p_lower = str(p).lower()
+                if "mistral" in p_lower:
+                    return "mistral"
+                if "llama" in p_lower:
+                    return "llama3"
+                if "phi" in p_lower:
+                    return "phi3"
+        except Exception:
+            pass
+
+        # Default to gemma for modern LiteRT environment
+        return "gemma"
+
+    @staticmethod
     def clean_local_response(raw):
         """
         Cleans hallucinations, simulated multi-turn loops, and meta-notes
@@ -57,6 +98,7 @@ class LocalIntelligencePlugin:
         # 2. Strip trailing meta-notes like "(Note: As Kruuboo...)" or "Note: ..."
         c = re.split(r'\n+\s*\(?Note\s*:', c, flags=re.IGNORECASE)[0]
         c = re.split(r'\n+\s*\(?Explanation\s*:', c, flags=re.IGNORECASE)[0]
+        c = re.split(r'^\s*\(?Note\s*:', c, flags=re.IGNORECASE)[0]
         c = re.split(r'\n+\s*==+\s*END', c, flags=re.IGNORECASE)[0]
 
         # 3. Strip redundant simulated alternative assistant answers ("AI: Hello... AI: Hi...")
@@ -102,14 +144,24 @@ class LocalIntelligencePlugin:
         if not dialog_turns and query:
             dialog_turns.append({"role": "user", "content": query.strip()})
 
-        # Keep last 6 dialogue turns max to avoid overflowing context window for small local models
+        # Dynamic context window budgeting:
+        # Keep total prompt characters within bounds to guarantee 512+ token generation headroom
+        max_prompt_chars = 12000
+        while len(dialog_turns) > 2:
+            est_chars = len(role_line) + sum(len(t.get("content", "")) for t in dialog_turns)
+            if est_chars > max_prompt_chars:
+                dialog_turns.pop(0)  # Prune oldest dialogue turn
+            else:
+                break
+
+        # Keep last 6 dialogue turns max
         if len(dialog_turns) > 6:
             dialog_turns = dialog_turns[-6:]
 
-        model_lower = str(model_name).lower()
+        arch = LocalIntelligencePlugin.resolve_target_architecture(model_name)
 
-        # Gemma format (used by LiteRT Gemma 4 E2B)
-        if "gemma" in model_lower:
+        # 1. Gemma format (used by LiteRT Gemma 2B)
+        if arch == "gemma":
             prompt_parts = []
             first_user = True
             for turn in dialog_turns:
@@ -125,8 +177,8 @@ class LocalIntelligencePlugin:
             prompt_parts.append("<start_of_turn>model\n")
             return "\n".join(prompt_parts)
 
-        # Llama-3 format
-        if "llama-3" in model_lower or "llama3" in model_lower:
+        # 2. Llama-3 format
+        if arch == "llama3":
             prompt_parts = [f"<|start_header_id|>system<|end_header_id|>\n\n{role_line}<|eot_id|>"]
             for turn in dialog_turns:
                 if turn["role"] == "user":
@@ -136,7 +188,22 @@ class LocalIntelligencePlugin:
             prompt_parts.append("<|start_header_id|>assistant<|end_header_id|>\n\n")
             return "".join(prompt_parts)
 
-        # Phi-3 / Standard format (default)
+        # 3. Mistral format
+        if arch == "mistral":
+            prompt_parts = []
+            first_user = True
+            for turn in dialog_turns:
+                if turn["role"] == "user":
+                    if first_user:
+                        prompt_parts.append(f"[INST] {role_line}\n\n{turn['content']} [/INST]")
+                        first_user = False
+                    else:
+                        prompt_parts.append(f"[INST] {turn['content']} [/INST]")
+                elif turn["role"] == "assistant":
+                    prompt_parts.append(f" {turn['content']} ")
+            return "".join(prompt_parts)
+
+        # 4. Phi-3 / Standard format (default)
         prompt_parts = [f"{SYS_OPEN}\n{role_line}{SYS_CLOSE}"]
         for turn in dialog_turns:
             if turn["role"] == "user":
@@ -145,3 +212,69 @@ class LocalIntelligencePlugin:
                 prompt_parts.append(f"{AST_OPEN}\n{turn['content']}{SYS_CLOSE}")
         prompt_parts.append(f"{AST_OPEN}\n")
         return "\n".join(prompt_parts)
+
+
+class StreamCleaner:
+    """
+    Sliding window real-time filter for token streaming.
+    Prevents leaking stop tokens, hallucinatory secondary loops, or trailing meta-notes
+    to the UI and TTS before post-cleaning runs.
+    """
+    def __init__(self, stop_markers=None):
+        self.stop_markers = stop_markers or LocalIntelligencePlugin.STOP_MARKERS
+        self.buffer = ""
+        self.stopped = False
+
+    def push(self, chunk: str) -> str:
+        if self.stopped or not chunk:
+            return ""
+
+        self.buffer += chunk
+
+        # 1. Check if any stop marker appears in full within self.buffer
+        earliest_idx = len(self.buffer)
+        matched_marker = None
+        for marker in self.stop_markers:
+            idx = self.buffer.find(marker)
+            if idx != -1 and idx < earliest_idx:
+                earliest_idx = idx
+                matched_marker = marker
+
+        if matched_marker is not None:
+            safe_text = self.buffer[:earliest_idx]
+            self.buffer = ""
+            self.stopped = True
+            return safe_text
+
+        # 2. Check if the tail of self.buffer matches the prefix of any stop marker
+        hold_len = 0
+        for marker in self.stop_markers:
+            for length in range(1, min(len(marker), len(self.buffer)) + 1):
+                if self.buffer.endswith(marker[:length]):
+                    if length > hold_len:
+                        hold_len = length
+
+        if hold_len > 0:
+            safe_text = self.buffer[:-hold_len]
+            self.buffer = self.buffer[-hold_len:]
+            return safe_text
+        else:
+            safe_text = self.buffer
+            self.buffer = ""
+            return safe_text
+
+    def flush(self) -> str:
+        if self.stopped:
+            return ""
+        for marker in self.stop_markers:
+            if marker in self.buffer:
+                idx = self.buffer.find(marker)
+                res = self.buffer[:idx]
+                self.buffer = ""
+                return res
+        res = self.buffer
+        self.buffer = ""
+        return res
+
+    def is_stopped(self) -> bool:
+        return self.stopped

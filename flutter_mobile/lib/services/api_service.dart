@@ -50,13 +50,35 @@ class ApiService {
     await prefs.setString('sync_token', token);
   }
 
-  Stream<dynamic> getWebSocketStream() {
+  WebSocketChannel? _activeChannel;
+
+  WebSocketChannel connectWebSocket() {
     final wsUrl = _baseUrl.replaceFirst('http', 'ws');
     final token = _syncToken ?? 'localhost';
-    final channel = WebSocketChannel.connect(
+    _activeChannel = WebSocketChannel.connect(
       Uri.parse('$wsUrl/ws/$token'),
     );
-    return channel.stream;
+    return _activeChannel!;
+  }
+
+  Stream<dynamic> getWebSocketStream() {
+    return connectWebSocket().stream;
+  }
+
+  void sendWebSocketInterrupt() {
+    try {
+      _activeChannel?.sink.add('{"type": "interrupt"}');
+    } catch (e) {
+      debugPrint("Error sending WS interrupt: $e");
+    }
+  }
+
+  void sendWebSocketAudioFrame(Uint8List rawPcmBytes) {
+    try {
+      _activeChannel?.sink.add(rawPcmBytes);
+    } catch (e) {
+      debugPrint("Error sending WS audio frame: $e");
+    }
   }
 
   Options _getOptions() {
@@ -151,11 +173,28 @@ class ApiService {
     return false;
   }
 
-  Future<File?> getTtsAudio(String text, String language) async {
+  Future<File?> getTtsAudio(
+    String text,
+    String language, {
+    String? voiceMode,
+    String? elevenKey,
+    String? googleTtsKey,
+  }) async {
     try {
+      final prefs = await SharedPreferences.getInstance();
+      final effectiveVoiceMode = voiceMode ?? prefs.getString('voice_mode') ?? 'offline';
+      final effectiveElevenKey = elevenKey ?? prefs.getString('eleven_key') ?? '';
+      final effectiveGoogleKey = googleTtsKey ?? prefs.getString('google_tts_key') ?? '';
+
       Response response = await _dio.post(
         "$_baseUrl/tts",
-        data: {"text": text, "language": language},
+        data: {
+          "text": text,
+          "language": language,
+          "voiceMode": effectiveVoiceMode,
+          if (effectiveElevenKey.isNotEmpty) "elevenKey": effectiveElevenKey,
+          if (effectiveGoogleKey.isNotEmpty) "googleKey": effectiveGoogleKey,
+        },
         options: Options(
           responseType: ResponseType.bytes,
           headers: _getOptions().headers,
@@ -230,12 +269,25 @@ class ApiService {
       return [];
     }
   }
-  // Toggle plugin enabled status
-  Future<void> togglePlugin(int id, bool enabled) async {
+  // Toggle plugin enabled status using backend /plugins/activate & /plugins/deactivate
+  Future<bool> togglePluginByName(String name, bool enable) async {
     try {
-      await _dio.patch('$_baseUrl/plugins/$id', data: {'enabled': enabled}, options: _getOptions());
+      final endpoint = enable ? 'activate' : 'deactivate';
+      final res = await _dio.post(
+        '$_baseUrl/plugins/$endpoint',
+        data: {'name': name},
+        options: _getOptions(),
+      );
+      return res.statusCode == 200;
     } catch (e) {
       debugPrint('Toggle plugin error: $e');
+      return false;
+    }
+  }
+
+  Future<void> togglePlugin(int id, bool enabled, {String? name}) async {
+    if (name != null && name.isNotEmpty) {
+      await togglePluginByName(name, enabled);
     }
   }
 
@@ -377,7 +429,11 @@ class ApiService {
   Future<Map<String, dynamic>> getIoTActive() async {
     try {
       final res = await _dio.get("$_baseUrl/iot/active", options: _getOptions());
-      return res.data['active_connectors'] ?? {};
+      final active = res.data['active'] ?? res.data['active_connectors'];
+      if (active is Map) {
+        return Map<String, dynamic>.from(active);
+      }
+      return {};
     } catch (e) {
       debugPrint("Get IoT active error: $e");
       return {};
@@ -388,12 +444,54 @@ class ApiService {
     try {
       final res = await _dio.post(
         "$_baseUrl/iot/activate",
-        data: {"vendor_id": vendorId, "config_data": config},
+        data: {"vendor_id": vendorId, "config": config},
+        options: _getOptions(),
+      );
+      return res.statusCode == 200 && res.data['status'] == 'success';
+    } catch (e) {
+      debugPrint("Activate IoT connector error: $e");
+      return false;
+    }
+  }
+
+  // ── 2D Avatar & Unified Settings ───────────────────────────────────────────
+  Future<bool> uploadAvatar(File file) async {
+    try {
+      FormData formData = FormData.fromMap({
+        "file": await MultipartFile.fromFile(file.path, filename: "user_avatar.png"),
+      });
+      final res = await _dio.post("$_baseUrl/upload_avatar", data: formData, options: _getOptions());
+      return res.statusCode == 200 && res.data['success'] == true;
+    } catch (e) {
+      debugPrint("Upload avatar error: $e");
+      return false;
+    }
+  }
+
+  Future<Map<String, dynamic>> getUnifiedSettings() async {
+    try {
+      final res = await _dio.get("$_baseUrl/settings", options: _getOptions());
+      final s = res.data['settings'];
+      if (s is Map) {
+        return Map<String, dynamic>.from(s);
+      }
+      return {};
+    } catch (e) {
+      debugPrint("Get unified settings error: $e");
+      return {};
+    }
+  }
+
+  Future<bool> saveUnifiedSettings(Map<String, dynamic> settings) async {
+    try {
+      final res = await _dio.post(
+        "$_baseUrl/settings",
+        data: {"settings": settings},
         options: _getOptions(),
       );
       return res.statusCode == 200;
     } catch (e) {
-      debugPrint("Activate IoT connector error: $e");
+      debugPrint("Save unified settings error: $e");
       return false;
     }
   }

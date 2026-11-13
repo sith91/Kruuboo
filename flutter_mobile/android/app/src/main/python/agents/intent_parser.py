@@ -52,24 +52,77 @@ class IntentParser:
             "and about to setup": "whatsapp",
             "what's up": "whatsapp",
             "kruboo": "kruubu",
-            "kru bu": "kruubu"
+            "kru bu": "kruubu",
+            "bookings.com": "booking.com",
+            "bookings": "booking"
         }
         for bad, good in stt_fixes.items():
             query_lower = query_lower.replace(bad, good)
             
-        # Wake word removal
-        wake_word = "kruubu"
-        if query_lower.startswith(wake_word + " "):
-            query_lower = query_lower[len(wake_word):].strip()
-        elif query_lower.startswith(wake_word):
-            query_lower = query_lower[len(wake_word):].strip()
+        # Conversational Prefix & Wake Word Stripping
+        import re
+        prefix_pattern = r'^(?:can you (?:please )?|could you (?:please )?|please |can (?:kruboo|kruubu) (?:please )?|(?:kruboo|kruubu) (?:please )?)'
+        query_lower = re.sub(prefix_pattern, '', query_lower, flags=re.IGNORECASE).strip()
             
         intents = cls.load_intents(language)
         
-        # ── New: Direct URL/Domain Recognition ──
-        # If the query looks like a domain name, auto-trigger open_app
+        # ── 1. Compound App Activity Recognition ──
+        KNOWN_APPS = {
+            "spotify", "youtube", "chrome", "google chrome", "firefox", "safari", "maps", 
+            "google maps", "google", "notes", "apple notes", "calculator", "antigravity", 
+            "cursor", "vscode", "terminal", "vlc", "apple music", "youtube music", 
+            "calendar", "mail", "gmail", "whatsapp", "telegram", "slack", "notion"
+        }
+
+        compound_pat1 = re.compile(
+            r'^(?:open|launch|start|run)\s+(?P<app>[a-zA-Z0-9\s._-]+?)\s+(?:and|to|then)\s+(?P<action>play|search|find|write|type|calculate|compute|send|message|call|navigate|watch|listen to|look up|go to|create|open|start|build|init|initialize)\s+(?P<details>.+)$',
+            re.IGNORECASE
+        )
+        m1 = compound_pat1.match(query_lower)
+        if m1:
+            app = m1.group("app").strip()
+            if len(app) < 25 and not any(p in app for p in [".", ",", "?", "!"]) and (" and " not in app):
+                return "app_activity", {
+                    "app": app,
+                    "action": m1.group("action").strip(),
+                    "details": m1.group("details").strip()
+                }
+
+        # ── 2. Specialized Web & Hotel Booking Automation ──
+        pat_hotel = re.compile(
+            r'.*?(?:book|find|search for|look for)(?: a)? hotel (?:in|at|near) (?P<dest>[a-zA-Z0-9\s._-]+?)(?: on booking(?:\.com)?)?$',
+            re.IGNORECASE
+        )
+        m_hotel = pat_hotel.match(query_lower)
+        if m_hotel:
+            return "book_hotel", m_hotel.group("dest").strip()
+
+        # e.g., "play starboy on spotify", "search recipes on chrome", "write todo in notes"
+        compound_pat2 = re.compile(
+            r'^(?P<action>play|listen to|watch|search|find|look up|write|type|navigate to|start|create|build)\s+(?P<details>.+?)\s+(?P<prep>on|in|using|with|via)\s+(?P<app>[a-zA-Z0-9\s._-]+)$',
+            re.IGNORECASE
+        )
+        m2 = compound_pat2.match(query_lower)
+        if m2:
+            app = m2.group("app").strip()
+            prep = m2.group("prep").strip().lower()
+            if len(app) < 25 and not any(p in app for p in [".", ",", "?", "!"]) and (" and " not in app):
+                if prep == "in":
+                    if app.lower() in KNOWN_APPS or app.lower().endswith(("app", "application", "browser")):
+                        return "app_activity", {
+                            "app": app,
+                            "action": m2.group("action").strip(),
+                            "details": m2.group("details").strip()
+                        }
+                else:
+                    return "app_activity", {
+                        "app": app,
+                        "action": m2.group("action").strip(),
+                        "details": m2.group("details").strip()
+                    }
+
+        # ── 3. Direct URL/Domain Recognition ──
         url_pattern = r'^([a-zA-Z0-9-]+\.)+(com|net|org|io|gov|lk|me|dev|ai|app)(\/[^\s]*)?$'
-        import re
         if re.match(url_pattern, query_lower):
             return "open_app", query_lower
 

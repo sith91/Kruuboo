@@ -7,17 +7,16 @@
 cd "$(dirname "$0")/python_backend"
 source venv/bin/activate
 
-# Completely disable Metal/GPU at the OS environment level
-# (must be set BEFORE Python starts — in-Python os.environ calls are too late)
-export LLAMA_NO_METAL=1
-export GGML_NO_METAL=1
-export GGML_METAL_PATH_RESOURCES=""
-export GPT4ALL_BACKEND=cpu
-
-echo "=== AI Assistant Backend ==="
-echo "Model: Phi-3-mini (CPU-only via llama-cpp-python)"
-echo "Metal GPU: DISABLED"
-echo ""
+# Allow hardware acceleration (Metal on Apple Silicon) by default
+# Set KRUBOO_FORCE_CPU=1 if CPU-only mode is explicitly desired
+if [ "$KRUBOO_FORCE_CPU" = "1" ]; then
+    export LLAMA_NO_METAL=1
+    export GGML_NO_METAL=1
+    export GPT4ALL_BACKEND=cpu
+    echo "=== AI Assistant Backend (CPU Mode) ==="
+else
+    echo "=== AI Assistant Backend (Hardware Accelerated) ==="
+fi
 
 RESTART_COUNT=0
 

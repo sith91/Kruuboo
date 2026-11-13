@@ -4,6 +4,9 @@ const path = require('path');
 const { spawn } = require('child_process');
 const fs = require('fs');
 
+app.setName('Kruboo');
+process.title = 'Kruboo';
+
 // Prevent EPIPE errors on stdout and stderr from crashing the app (e.g., when parent process closes the pipe)
 process.stdout.on('error', (err) => {
   if (err.code === 'EPIPE') {
@@ -88,10 +91,6 @@ function startBackend() {
     cwd: backendCwd,
     env: {
       ...process.env,
-      LLAMA_NO_METAL: '1',
-      GGML_NO_METAL: '1',
-      GGML_METAL_PATH_RESOURCES: '',
-      GPT4ALL_BACKEND: 'cpu',
       PORT: backendPort.toString(),
     },
     detached: false,
@@ -118,6 +117,7 @@ app.on('before-quit', () => {
 
 function createMainWindow() {
   mainWindow = new BrowserWindow({
+    title: 'Kruboo',
     width: 950,
     height: 750,
     show: false,
@@ -139,6 +139,7 @@ function createMainWindow() {
 
 function createSettingsWindow() {
     settingsWindow = new BrowserWindow({
+        title: 'Kruboo Settings',
         width: 800,
         height: 720,
         minWidth: 760,
@@ -166,6 +167,7 @@ function createOrbWindow() {
   const { width, height } = screen.getPrimaryDisplay().workAreaSize;
   
   orbWindow = new BrowserWindow({
+    title: 'Kruboo',
     width: 260,
     height: 280,
     minWidth: 160,
@@ -196,6 +198,19 @@ function createOrbWindow() {
   });
 
   orbWindow.loadFile('orb.html');
+
+  if (!app.isPackaged) {
+    let reloadTimeout = null;
+    fs.watch(path.join(__dirname, 'orb.html'), () => {
+      if (reloadTimeout) clearTimeout(reloadTimeout);
+      reloadTimeout = setTimeout(() => {
+        if (orbWindow && !orbWindow.isDestroyed()) {
+          console.log('[Main] Reloading orb.html after file change');
+          orbWindow.webContents.reloadIgnoringCache();
+        }
+      }, 150);
+    });
+  }
 }
 
 function createTray() {
@@ -256,6 +271,33 @@ app.whenReady().then(async () => {
     startBackend();
 
     if (process.platform === 'darwin') {
+      try {
+        const dockIconPath = path.join(__dirname, 'assets', 'icon.png');
+        if (fs.existsSync(dockIconPath) && app.dock) {
+          app.dock.setIcon(dockIconPath);
+        }
+        const appMenu = Menu.buildFromTemplate([
+          {
+            label: 'Kruboo',
+            submenu: [
+              { role: 'about', label: 'About Kruboo' },
+              { type: 'separator' },
+              { label: 'Settings...', accelerator: 'CmdOrCtrl+,', click: () => { if (settingsWindow) settingsWindow.show(); } },
+              { type: 'separator' },
+              { role: 'hide', label: 'Hide Kruboo' },
+              { role: 'hideOthers' },
+              { role: 'unhide' },
+              { type: 'separator' },
+              { role: 'quit', label: 'Quit Kruboo' }
+            ]
+          },
+          { role: 'editMenu' },
+          { role: 'windowMenu' }
+        ]);
+        Menu.setApplicationMenu(appMenu);
+      } catch (err) {
+        console.error('Failed to set Dock icon or menu:', err);
+      }
       try {
         const status = systemPreferences.getMediaAccessStatus('microphone');
         console.log('Current microphone status:', status);

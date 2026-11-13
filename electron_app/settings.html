@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self' http://localhost:* http://127.0.0.1:* data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com;">
+    <title>Kruboo Settings</title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
     <script type="importmap">
     {
@@ -21,26 +22,25 @@
         body {
             background: transparent;
             display: flex;
-            align-items: center;
-            justify-content: center;
             height: 100vh;
             margin: 0;
+            padding: 8px;
             font-family: 'Inter', sans-serif;
             color: #f0f0f5;
             -webkit-user-select: none;
+            overflow: hidden;
         }
 
         /* ── Card ─────────────────────────────── */
         .settings-card {
-            width: 720px;
-            height: 86vh;
-            max-height: 680px;
+            width: 100%;
+            height: 100%;
             background: var(--bg);
             backdrop-filter: blur(60px);
             -webkit-backdrop-filter: blur(60px);
             border: 1px solid var(--border);
-            border-radius: 24px;
-            box-shadow: 0 40px 120px rgba(0,0,0,0.95);
+            border-radius: 16px;
+            box-shadow: 0 24px 64px rgba(0,0,0,0.75);
             display: flex;
             flex-direction: column;
             overflow: hidden;
@@ -266,7 +266,7 @@
 
             <span class="tabs-group-label">Connectivity</span>
             <button class="tab-btn" onclick="switchTab('connections', this)">
-                <span class="tab-icon">🔗</span> Links
+                <span class="tab-icon">🔌</span> Plugins
             </button>
             <button class="tab-btn" onclick="switchTab('devices', this)">
                 <span class="tab-icon">📱</span> Devices
@@ -299,15 +299,6 @@
                 </div>
             </div>
             <div class="section">
-                <div class="section-title" data-i18n="settings_appearance">UI Appearance</div>
-                <div class="color-palette">
-                    <div class="color-swatch active" style="background: #6b4cff;" title="Purple Nebula"></div>
-                    <div class="color-swatch" style="background: #00d2ff;" title="Cyber Cyan"></div>
-                    <div class="color-swatch" style="background: #ff00c8;" title="Electric Pink"></div>
-                    <div class="color-swatch" style="background: #00ff87;" title="Green Matrix"></div>
-                </div>
-            </div>
-            <div class="section">
                 <div class="section-title" data-i18n="settings_persona">Assistant Persona</div>
                 <div class="control-group">
                     <label data-i18n="settings_assistant_name">Name</label>
@@ -315,21 +306,15 @@
                     <label>Persona / Feeling</label>
                     <select id="feeling-selection">
                         <option value="siri">Siri (Concise & Voice-Optimized)</option>
-                        <option value="professional">Professional</option>
-                        <option value="witty">Witty</option>
-                        <option value="friendly">Friendly</option>
+                        <option value="professional">Professional & Direct</option>
+                        <option value="friendly">Friendly & Enthusiastic</option>
+                        <option value="witty">Witty & Clever</option>
+                        <option value="energetic">Energetic & Dynamic</option>
+                        <option value="calm">Calm & Meditative</option>
+                        <option value="romantic">Warm & Romantic</option>
+                        <option value="sarcastic">Sarcastic & Bold</option>
+                        <option value="lethargic">Lethargic / Relaxed</option>
                     </select>
-                </div>
-            </div>
-            <div class="section">
-                <div class="section-title">Workspace Permissions</div>
-                <div class="control-group">
-                    <label>Sandboxed Workspace Folder</label>
-                    <div style="display: flex; gap: 8px; margin-bottom: 5px;">
-                        <input type="text" id="allowed-workspace-dir" placeholder="e.g. /Users/sithija/Workspace" style="flex: 1; margin: 0;">
-                        <button onclick="saveWorkspaceDir()" class="save-btn" style="margin: 0; padding: 10px 15px; border-radius: 12px; font-size: 12px; background: var(--accent); color: white; line-height: 1;">Save</button>
-                    </div>
-                    <span style="font-size: 10px; color: #888; display: block; line-height: 1.3;">The directory the assistant is allowed to search, list, read, create, and open files in. Defaults to the internal "workspace" folder if blank.</span>
                 </div>
             </div>
         </div>
@@ -469,31 +454,6 @@
                 </div>
             </div>
 
-            <div class="section">
-                <div class="section-title">Character & Pet Animations</div>
-                <div class="identity-grid" style="grid-template-columns: repeat(4, 1fr);">
-                    <div class="upload-card" id="pet-idle-btn">
-                        <span>😴</span>
-                        <p style="font-size:9px">Idle</p>
-                    </div>
-                    <div class="upload-card" id="pet-listening-btn">
-                        <span>🎙️</span>
-                        <p style="font-size:9px">Listening</p>
-                    </div>
-                    <div class="upload-card" id="pet-thinking-btn">
-                        <span>🧠</span>
-                        <p style="font-size:9px">Thinking</p>
-                    </div>
-                    <div class="upload-card" id="pet-speaking-btn">
-                        <span>🔊</span>
-                        <p style="font-size:9px">Speaking</p>
-                    </div>
-                </div>
-                <input type="file" id="pet-input-idle" style="display:none" accept="image/gif,image/png,image/jpeg,image/apng">
-                <input type="file" id="pet-input-listening" style="display:none" accept="image/gif,image/png,image/jpeg,image/apng">
-                <input type="file" id="pet-input-thinking" style="display:none" accept="image/gif,image/png,image/jpeg,image/apng">
-                <input type="file" id="pet-input-speaking" style="display:none" accept="image/gif,image/png,image/jpeg,image/apng">
-            </div>
         </div>
 
         <!-- Connections Tab -->
@@ -506,6 +466,13 @@
             <div class="plugin-item">
                 <span>📂 File Manager</span>
                 <button data-i18n="settings_installed">Active</button>
+            </div>
+            <div class="plugin-item" style="justify-content: space-between;">
+                <div style="display:flex; flex-direction:column; gap:2px;">
+                    <span>🔍 Live Internet Search</span>
+                    <small style="font-size:10px; color:#888;">Search the web in real time for up-to-date answers</small>
+                </div>
+                <input type="checkbox" id="web-search" checked style="width:18px; height:18px; cursor:pointer; accent-color: var(--accent);">
             </div>
 
             <div class="section-title">Google Plugins (Connectors)</div>
@@ -616,13 +583,26 @@
                             <option value="gpt-4">GPT-4 Turbo — Premium · Strongest Reasoning</option>
                             <option value="claude-3">Claude 3.5 Sonnet — Premium · Best Writing Quality</option>
                             <option value="deepseek">DeepSeek V3 — Affordable · Great for Code</option>
+                            <option value="kimi">Kimi (Moonshot AI) — 128k Long Context · Chinese & English</option>
                             <option value="grok">Grok 2 — Real-time Knowledge · Witty</option>
-                            <option value="gemini-1.5-flash">Gemini 1.5 Flash — Free Tier · Fast · Multimodal</option>
+                            <option value="gemini-3.8-flash">Gemini 3.8 Flash — Free Tier · Ultra-Fast · Multimodal</option>
+                            <option value="groq">Groq (LLaMA 3.3 70B) — Ultra-Fast Cloud Inference</option>
+                            <option value="openrouter">OpenRouter — Universal Multi-Model Gateway</option>
+                            <option value="mistral">Mistral Large — Enterprise European LLM</option>
+                            <option value="custom">⚙️ Custom Model (OpenAI-Compatible / vLLM / LM Studio / Any Endpoint)</option>
                         </optgroup>
                     </select>
                     <div id="model-capability-hint" style="font-size:10px; color:#777; margin-top:4px; line-height:1.5; padding:0 2px;"></div>
-                    <label data-i18n="settings_api_key">Provider API Key</label>
-                    <input type="password" id="api-key" placeholder="Enter API key for selected provider...">
+                    <div id="custom-llm-group" style="display: none; margin-top: 10px; padding: 10px; background: rgba(255,255,255,0.03); border-radius: 8px; border: 1px dashed rgba(255,255,255,0.15);">
+                        <label style="font-size: 11px; color: #38bdf8;">Custom Base URL (OpenAI-compatible)</label>
+                        <input type="text" id="custom-base-url" placeholder="e.g. https://api.groq.com/openai/v1 or https://openrouter.ai/api/v1" style="margin-top: 4px; width: 100%;">
+                        <label style="font-size: 11px; color: #38bdf8; margin-top: 8px; display: block;">Custom Model Identifier</label>
+                        <input type="text" id="custom-model-name" placeholder="e.g. llama-3.3-70b-versatile or anthropic/claude-3.5-sonnet" style="margin-top: 4px; width: 100%;">
+                    </div>
+                    <div id="api-key-group" style="display: none; margin-top: 10px;">
+                        <label data-i18n="settings_api_key">Provider API Key</label>
+                        <input type="password" id="api-key" placeholder="Enter API key for selected provider..." style="margin-top: 4px;">
+                    </div>
                 </div>
             </div>
             <div id="litert-section" class="section" style="border-color: rgba(52,211,153,0.3); background: rgba(52,211,153,0.04);">
@@ -635,10 +615,7 @@
                     <button id="litert-download-btn" onclick="downloadLiteRTModel()" style="display:none; padding:7px 14px; border-radius:10px; border:none; background:#34d399; color:#000; font-size:11px; font-weight:600; cursor:pointer; white-space:nowrap;">⬇ Download</button>
                 </div>
             </div>
-            <div class="section" style="margin-top:20px; border-color: rgba(107,76,255,0.3); background: rgba(107,76,255,0.04);">
-                <div class="section-title" style="color:var(--accent);">🌐 Voice & Language Settings</div>
-                <p style="font-size:12px;color:#888;margin:0;line-height:1.5;">STT engine, TTS engine, output language, and voice API keys have moved to the <strong style="color:white;">🌐 Languages</strong> tab for better organisation.</p>
-            </div>
+
             <div class="section">
                 <div class="section-title">Vision Settings</div>
                 <div class="control-group">
@@ -791,6 +768,8 @@
         document.getElementById('feeling-selection').value = savedSettings.feeling || 'siri';
         document.getElementById('llm-model').value = savedSettings.model || 'gemma-litert';
         document.getElementById('api-key').value = savedSettings.apiKey || '';
+        document.getElementById('custom-base-url').value = savedSettings.customBaseUrl || '';
+        document.getElementById('custom-model-name').value = savedSettings.customModelName || '';
 
         // Model capability hint
         const modelHints = {
@@ -800,12 +779,27 @@
             'gpt-4': '☁️ Best-in-class reasoning. Excels at complex analysis, math, and coding. Requires OpenAI API key ($).',
             'claude-3': '☁️ Exceptional writing quality and nuance. Great for creative, empathetic conversations. Requires Anthropic key ($).',
             'deepseek': '☁️ Excellent coder at low cost. Strong technical reasoning at a fraction of GPT-4 price.',
+            'kimi': '☁️ Moonshot AI Kimi. Ultra-long 128k context reasoning, excels in deep document analysis and multilingual tasks. Requires Moonshot API key ($).',
             'grok': '☁️ Real-time internet knowledge. Unfiltered, witty personality. Requires X.AI key ($).',
-            'gemini-1.5-flash': '☁️ Free tier available. Fast multimodal model (text + images). Good all-rounder from Google.'
+            'gemini-3.8-flash': '☁️ Free tier available. Ultra-fast multimodal model (text + images). Official latest from Google.',
+            'gemini-1.5-flash': '☁️ Free tier available. Fast multimodal model (text + images). Official latest from Google.',
+            'groq': '☁️ Groq LPU inference. Lightning-fast responses for LLaMA 3.3. Requires Groq API key.',
+            'openrouter': '☁️ Universal gateway to 200+ AI models. Requires OpenRouter API key.',
+            'custom': '⚙️ Custom OpenAI-Compatible model. Instantly connect ANY cloud or local endpoint (Groq, Together, vLLM, LM Studio, Ollama, etc.).'
         };
         function updateModelHint() {
             const model = document.getElementById('llm-model').value;
             document.getElementById('model-capability-hint').textContent = modelHints[model] || '';
+            const isCloud = !['gemma-litert', 'llama-3', 'mistral'].includes(model);
+            const isCustom = model === 'custom';
+            const apiKeyGroup = document.getElementById('api-key-group');
+            const customGroup = document.getElementById('custom-llm-group');
+            if (apiKeyGroup) {
+                apiKeyGroup.style.display = isCloud ? 'block' : 'none';
+            }
+            if (customGroup) {
+                customGroup.style.display = isCustom ? 'block' : 'none';
+            }
         }
         document.getElementById('llm-model').addEventListener('change', updateModelHint);
         updateModelHint();
@@ -818,6 +812,9 @@
         document.getElementById('tts-lang').value = savedSettings.ttsLang || 'en';
         document.getElementById('object-recognition-mode').value = savedSettings.objectRecognitionMode || 'cloud';
         document.getElementById('privacy-mode').checked = savedSettings.privacyMode || false;
+        if (document.getElementById('web-search')) {
+            document.getElementById('web-search').checked = savedSettings.webSearch !== false;
+        }
         document.getElementById('avatar-mode').value = savedSettings.avatarMode || 'globe';
         document.getElementById('vrm-display-mode').value = savedSettings.vrmDisplayMode || 'orb';
         document.getElementById('vrm-display-mode').addEventListener('change', () => {
@@ -830,41 +827,7 @@
             document.getElementById('avatar-scale-val').textContent = Math.round(val * 100) + '%';
         });
 
-        // Load Workspace folder setting from FastAPI backend
-        async function loadWorkspaceDir() {
-            try {
-                const res = await fetch(`${window.aiBackend.baseUrl}/settings/workspace`);
-                const data = await res.json();
-                if (data && data.allowed_workspace_dir) {
-                    document.getElementById('allowed-workspace-dir').value = data.allowed_workspace_dir;
-                }
-            } catch (err) {
-                console.error("Failed to load workspace setting:", err);
-            }
-        }
-        loadWorkspaceDir();
 
-        // Save Workspace folder setting to FastAPI backend
-        async function saveWorkspaceDir() {
-            const dirInput = document.getElementById('allowed-workspace-dir').value.trim();
-            try {
-                const res = await fetch(`${window.aiBackend.baseUrl}/settings/workspace`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ allowed_workspace_dir: dirInput })
-                });
-                const result = await res.json();
-                if (result.status === 'success') {
-                    alert(`Workspace directory successfully updated to: ${result.allowed_workspace_dir || 'Default internal workspace'}`);
-                    document.getElementById('allowed-workspace-dir').value = result.allowed_workspace_dir || '';
-                } else {
-                    alert('Failed to save directory permission.');
-                }
-            } catch (err) {
-                console.error("Failed to save workspace setting:", err);
-                alert('Connection error. Failed to save directory permission.');
-            }
-        }
 
         // i18n Engine
         async function loadLocales(lang) {
@@ -968,7 +931,6 @@
             if (id === 'ai' && typeof checkLiteRTStatus === 'function') checkLiteRTStatus();
         }
         window.switchTab = switchTab;
-        window.saveWorkspaceDir = saveWorkspaceDir;
         window.checkLiteRTStatus = checkLiteRTStatus;
         window.downloadLiteRTModel = downloadLiteRTModel;
 
@@ -978,6 +940,8 @@
                 lang: document.getElementById('lang-selection').value,
                 model: document.getElementById('llm-model').value,
                 apiKey: document.getElementById('api-key').value,
+                customBaseUrl: document.getElementById('custom-base-url').value.trim(),
+                customModelName: document.getElementById('custom-model-name').value.trim(),
                 elevenKey: document.getElementById('eleven-key').value,
                 googleKey: document.getElementById('google-tts-key').value,
                 voiceMode: document.getElementById('voice-mode').value,
@@ -988,6 +952,7 @@
                 objectRecognitionMode: document.getElementById('object-recognition-mode').value,
                 feeling: document.getElementById('feeling-selection').value,
                 privacyMode: document.getElementById('privacy-mode').checked,
+                webSearch: document.getElementById('web-search') ? document.getElementById('web-search').checked : true,
                 avatarMode: document.getElementById('avatar-mode').value,
                 vrmDisplayMode: document.getElementById('vrm-display-mode').value,
                 avatarScale: parseFloat(document.getElementById('avatar-scale').value) || 1.0
@@ -997,6 +962,13 @@
             if (window.aiBackend && window.aiBackend.saveSettings) {
                 await window.aiBackend.saveSettings(data);
             }
+            try {
+                await fetch(`${window.aiBackend.baseUrl}/settings`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ settings: data })
+                });
+            } catch (e) {}
             if (window.aiBackend && window.aiBackend.notifySettingsUpdated) {
                 window.aiBackend.notifySettingsUpdated(data);
             }
@@ -1124,60 +1096,7 @@
             }
         };
 
-        // Pet Avatar Actions
-        document.getElementById('pet-idle-btn').onclick = () => document.getElementById('pet-input-idle').click();
-        document.getElementById('pet-listening-btn').onclick = () => document.getElementById('pet-input-listening').click();
-        document.getElementById('pet-thinking-btn').onclick = () => document.getElementById('pet-input-thinking').click();
-        document.getElementById('pet-speaking-btn').onclick = () => document.getElementById('pet-input-speaking').click();
 
-        function loadPetAnimations() {
-            const states = ['idle', 'listening', 'thinking', 'speaking'];
-            states.forEach(state => {
-                const imgUrl = `${window.aiBackend.baseUrl}/pet/${state}?t=${Date.now()}`;
-                const img = new Image();
-                img.onload = function() {
-                    const btn = document.getElementById(`pet-${state}-btn`);
-                    if (btn) {
-                        btn.innerHTML = `
-                            <img src="${imgUrl}" style="width: 40px; height: 40px; border-radius: 8px; object-fit: cover; z-index: 1;">
-                            <p style="font-size:9px; z-index: 1;">${state.toUpperCase()}</p>
-                        `;
-                    }
-                };
-                img.onerror = function() {
-                    console.log(`No saved pet animation for ${state}`);
-                };
-                img.src = imgUrl;
-            });
-        }
-        loadPetAnimations();
-
-        async function handlePetUpload(fileInput, state) {
-            const file = fileInput.files[0];
-            if (!file) return;
-            const formData = new FormData();
-            formData.append('file', file);
-            formData.append('state', state);
-            try {
-                const res = await fetch(`${window.aiBackend.baseUrl}/upload_pet`, {
-                    method: 'POST',
-                    body: formData
-                });
-                const result = await res.json();
-                if (result.success) {
-                    alert(`${state.toUpperCase()} pet animation uploaded successfully!`);
-                    window.aiBackend.notifySettingsUpdated();
-                    loadPetAnimations();
-                }
-            } catch (err) {
-                console.error("Pet upload failed:", err);
-            }
-        }
-
-        document.getElementById('pet-input-idle').onchange = function() { handlePetUpload(this, 'idle'); };
-        document.getElementById('pet-input-listening').onchange = function() { handlePetUpload(this, 'listening'); };
-        document.getElementById('pet-input-thinking').onchange = function() { handlePetUpload(this, 'thinking'); };
-        document.getElementById('pet-input-speaking').onchange = function() { handlePetUpload(this, 'speaking'); };
 
         // ══════════════════════════════════════════════════════════════════════
         // 3D VRM Model Upload & Live Interactive Preview in Settings
@@ -1273,6 +1192,7 @@
                     VRMUtils.rotateVRM0(vrm);
                     previewScene.add(vrm.scene);
                     previewVrm = vrm;
+                    initPreviewFingerBones(vrm);
 
                     applyPreviewFraming();
 
@@ -1284,6 +1204,97 @@
                     if (spinner) spinner.innerText = "Error";
                 }
             );
+        }
+
+        let previewFingerBones = {
+            left: { thumb: [], index: [], middle: [], ring: [], little: [] },
+            right: { thumb: [], index: [], middle: [], ring: [], little: [] }
+        };
+
+        function initPreviewFingerBones(vrm) {
+            previewFingerBones = {
+                left: { thumb: [], index: [], middle: [], ring: [], little: [] },
+                right: { thumb: [], index: [], middle: [], ring: [], little: [] }
+            };
+            if (!vrm?.humanoid) return;
+
+            const sides = ['left', 'right'];
+            const fingers = [
+                { name: 'Thumb', joints: ['Metacarpal', 'Proximal', 'Distal'] },
+                { name: 'Index', joints: ['Proximal', 'Intermediate', 'Distal'] },
+                { name: 'Middle', joints: ['Proximal', 'Intermediate', 'Distal'] },
+                { name: 'Ring', joints: ['Proximal', 'Intermediate', 'Distal'] },
+                { name: 'Little', joints: ['Proximal', 'Intermediate', 'Distal'] }
+            ];
+
+            sides.forEach(side => {
+                fingers.forEach(f => {
+                    const key = f.name.toLowerCase();
+                    f.joints.forEach(j => {
+                        const boneName = `${side}${f.name}${j}`;
+                        const node = vrm.humanoid.getNormalizedBoneNode(boneName);
+                        if (node) {
+                            previewFingerBones[side][key].push(node);
+                        }
+                    });
+                });
+            });
+        }
+
+        const PREVIEW_HAND_POSE = {
+            thumb:  { curl: 0.16, splay: 0.12, opp: 0.08 },
+            index:  { curl: 0.22, splay: 0.04, opp: 0.02 },
+            middle: { curl: 0.32, splay: 0.00, opp: 0.00 },
+            ring:   { curl: 0.44, splay: -0.04, opp: -0.02 },
+            little: { curl: 0.52, splay: -0.08, opp: -0.05 }
+        };
+
+        function applyPreviewFingerPose(side, fingerName, poseConfig, microTremor = 0) {
+            const bones = previewFingerBones[side]?.[fingerName];
+            if (!bones || bones.length === 0) return;
+
+            const isLeft = (side === 'left');
+            const isThumb = (fingerName === 'thumb');
+            const { curl = 0.3, splay = 0, opp = 0 } = poseConfig;
+
+            bones.forEach((bone, idx) => {
+                let targetZ = 0, targetY = 0, targetX = 0;
+                if (isThumb) {
+                    if (idx === 0) {
+                        targetY = (isLeft ? 1 : -1) * (splay + microTremor * 0.04);
+                        targetX = (isLeft ? 1 : -1) * opp;
+                        targetZ = (isLeft ? -1 : 1) * (curl * 0.55);
+                    } else if (idx === 1) {
+                        targetZ = (isLeft ? -1 : 1) * (curl * 0.85 + microTremor * 0.06);
+                        targetX = (isLeft ? 1 : -1) * (opp * 0.35);
+                    } else {
+                        targetZ = (isLeft ? -1 : 1) * (curl * 0.75 + microTremor * 0.05);
+                    }
+                } else {
+                    const jointCurlWeight = idx === 0 ? 0.72 : (idx === 1 ? 1.2 : 0.8);
+                    targetZ = (isLeft ? -1 : 1) * (curl * jointCurlWeight + microTremor * (0.035 * (idx + 1)));
+                    if (idx === 0) {
+                        targetY = (isLeft ? -1 : 1) * splay;
+                        targetX = (isLeft ? 1 : -1) * opp;
+                    } else if (idx === 1) {
+                        targetX = (isLeft ? 1 : -1) * (opp * 0.25);
+                    }
+                }
+                bone.rotation.z = THREE.MathUtils.lerp(bone.rotation.z, targetZ, 0.09);
+                bone.rotation.y = THREE.MathUtils.lerp(bone.rotation.y, targetY, 0.09);
+                bone.rotation.x = THREE.MathUtils.lerp(bone.rotation.x, targetX, 0.09);
+            });
+        }
+
+        function applyPreviewHands(elapsedTime) {
+            ['left', 'right'].forEach(side => {
+                ['thumb', 'index', 'middle', 'ring', 'little'].forEach((key, fIdx) => {
+                    const freq = 1.9 + fIdx * 0.38;
+                    const phase = fIdx * 0.85 + (side === 'left' ? 0 : Math.PI * 0.45);
+                    const micro = Math.sin(elapsedTime * freq + phase) * 0.04;
+                    applyPreviewFingerPose(side, key, PREVIEW_HAND_POSE[key], micro);
+                });
+            });
         }
 
         function applyPreviewFraming() {
@@ -1335,13 +1346,15 @@
                 const rightUpperArm = previewVrm.humanoid?.getNormalizedBoneNode('rightUpperArm');
                 const leftLowerArm = previewVrm.humanoid?.getNormalizedBoneNode('leftLowerArm');
                 const rightLowerArm = previewVrm.humanoid?.getNormalizedBoneNode('rightLowerArm');
+                const leftHand = previewVrm.humanoid?.getNormalizedBoneNode('leftHand');
+                const rightHand = previewVrm.humanoid?.getNormalizedBoneNode('rightHand');
 
                 let targetSpineX = breath;
                 let targetSpineY = 0;
                 let targetLeftUpperArmZ = -1.22 + armSway;
                 let targetRightUpperArmZ = 1.22 - armSway;
-                let targetLeftLowerArmX = -0.25;
-                let targetRightLowerArmX = -0.25;
+                let targetLeftLowerArmX = -0.22;
+                let targetRightLowerArmX = -0.22;
 
                 if (feeling === 'energetic') {
                     targetLeftUpperArmZ = -1.10 + armSway * 1.5;
@@ -1376,14 +1389,26 @@
                 }
                 if (leftLowerArm) {
                     leftLowerArm.rotation.x = THREE.MathUtils.lerp(leftLowerArm.rotation.x, targetLeftLowerArmX, 0.08);
-                    leftLowerArm.rotation.z = -0.12;
-                    leftLowerArm.rotation.y = 0.22;
+                    leftLowerArm.rotation.z = -0.10;
+                    leftLowerArm.rotation.y = 0.20;
                 }
                 if (rightLowerArm) {
                     rightLowerArm.rotation.x = THREE.MathUtils.lerp(rightLowerArm.rotation.x, targetRightLowerArmX, 0.08);
-                    rightLowerArm.rotation.z = 0.12;
-                    rightLowerArm.rotation.y = -0.22;
+                    rightLowerArm.rotation.z = 0.10;
+                    rightLowerArm.rotation.y = -0.20;
                 }
+                if (leftHand) {
+                    leftHand.rotation.z = -0.06;
+                    leftHand.rotation.x = 0.04;
+                    leftHand.rotation.y = 0.10;
+                }
+                if (rightHand) {
+                    rightHand.rotation.z = 0.06;
+                    rightHand.rotation.x = 0.04;
+                    rightHand.rotation.y = -0.10;
+                }
+
+                applyPreviewHands(elapsedTime);
 
                 // Eye blinking
                 const blinkCycle = (elapsedTime % 4.0);
@@ -1487,13 +1512,7 @@
             };
         }
 
-        // Color palette switching
-        document.querySelectorAll('.color-swatch').forEach(swatch => {
-            swatch.onclick = function() {
-                document.querySelector('.color-swatch.active').classList.remove('active');
-                this.classList.add('active');
-            };
-        });
+
 
         // Gmail Link
         document.getElementById('connect-gmail-btn').onclick = async function() {

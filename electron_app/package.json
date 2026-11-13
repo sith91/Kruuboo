@@ -1,5 +1,6 @@
 {
   "name": "kruboo-ai-assistant",
+  "productName": "Kruboo",
   "version": "1.0.0",
   "description": "Kruboo — Your personal AI Assistant for macOS",
   "main": "main.js",

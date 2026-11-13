@@ -1,6 +1,5 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import '../theme/app_theme.dart';
 import '../services/api_service.dart';
 
 enum OrbState { idle, listening, thinking, speaking }
@@ -33,17 +32,17 @@ class _OrbWidgetState extends State<OrbWidget> with TickerProviderStateMixin {
     super.initState();
     _pulseController = AnimationController(
       vsync: this,
-      duration: const Duration(seconds: 2),
+      duration: const Duration(milliseconds: 1800),
     )..repeat(reverse: true);
 
     _rotationController = AnimationController(
       vsync: this,
-      duration: const Duration(seconds: 10),
+      duration: const Duration(seconds: 12),
     )..repeat();
 
     _auraController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 2000),
+      duration: const Duration(milliseconds: 1600),
     )..repeat();
   }
 
@@ -55,10 +54,36 @@ class _OrbWidgetState extends State<OrbWidget> with TickerProviderStateMixin {
     super.dispose();
   }
 
+  List<Color> _getThemeColors() {
+    switch (widget.state) {
+      case OrbState.listening:
+        return [const Color(0xFFFF007F), const Color(0xFF7928CA), const Color(0xFF00F2FE)];
+      case OrbState.thinking:
+        return [const Color(0xFF9B51E0), const Color(0xFFF2994A), const Color(0xFFFF007F)];
+      case OrbState.speaking:
+        return [const Color(0xFF00FF87), const Color(0xFF6B4CFF), const Color(0xFF00F2FE)];
+      case OrbState.idle:
+        return [const Color(0xFF00F2FE), const Color(0xFF6B4CFF), const Color(0xFF1E293B)];
+    }
+  }
+
+  Color _getPrimaryGlowColor() {
+    switch (widget.state) {
+      case OrbState.listening:
+        return const Color(0xFFFF007F);
+      case OrbState.thinking:
+        return const Color(0xFF9B51E0);
+      case OrbState.speaking:
+        return const Color(0xFF00FF87);
+      case OrbState.idle:
+        return const Color(0xFF00F2FE);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    bool isListening = widget.state == OrbState.listening;
-    bool isThinking = widget.state == OrbState.thinking;
+    final bool isActive = widget.state != OrbState.idle;
+    final primaryGlow = _getPrimaryGlowColor();
 
     return GestureDetector(
       onTap: widget.onTap,
@@ -66,20 +91,20 @@ class _OrbWidgetState extends State<OrbWidget> with TickerProviderStateMixin {
       child: Stack(
         alignment: Alignment.center,
         children: [
-          // Aura Rings (only when listening)
-          if (isListening)
+          // Aura Pulse Rings
+          if (isActive)
             ...List.generate(3, (index) {
               return AnimatedBuilder(
                 animation: _auraController,
                 builder: (context, child) {
                   double progress = (_auraController.value + (index * 0.33)) % 1.0;
                   return Container(
-                    width: 70 + (progress * 160),
-                    height: 70 + (progress * 160),
+                    width: 80 + (progress * 130),
+                    height: 80 + (progress * 130),
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       border: Border.all(
-                        color: AppTheme.accent.withOpacity((1 - progress) * 0.4),
+                        color: primaryGlow.withValues(alpha: (1.0 - progress) * 0.4),
                         width: 1.5,
                       ),
                     ),
@@ -88,47 +113,47 @@ class _OrbWidgetState extends State<OrbWidget> with TickerProviderStateMixin {
               );
             }),
 
-          // Background Glow
+          // Deep Atmospheric Glow
           AnimatedBuilder(
             animation: _pulseController,
             builder: (context, child) {
-              double scale = 1.0 + (_pulseController.value * (isListening ? 0.3 : 0.1));
+              double scale = 1.0 + (_pulseController.value * (isActive ? 0.22 : 0.08));
               return Container(
-                width: 120 * scale,
-                height: 120 * scale,
+                width: 130 * scale,
+                height: 130 * scale,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   boxShadow: [
                     BoxShadow(
-                      color: (isListening ? Colors.pinkAccent : AppTheme.accent).withOpacity(0.4),
-                      blurRadius: 40 * scale,
-                      spreadRadius: 10 * scale,
-                    )
+                      color: primaryGlow.withValues(alpha: isActive ? 0.5 : 0.25),
+                      blurRadius: 45 * scale,
+                      spreadRadius: 8 * scale,
+                    ),
                   ],
                 ),
               );
             },
           ),
 
-          // Main Orb / Custom Character
+          // Main Animated Rotating Sphere
           AnimatedBuilder(
             animation: _pulseController,
             builder: (context, child) {
-              double scale = 1.0 + (_pulseController.value * (isListening || isThinking ? 0.15 : 0.05));
+              double scale = 1.0 + (_pulseController.value * (isActive ? 0.12 : 0.04));
               return Transform.scale(
                 scale: scale,
                 child: widget.apiService != null
                     ? Image.network(
                         '${widget.apiService!.baseUrl}/pet/${widget.state.name}',
-                        width: 100,
-                        height: 100,
+                        width: 110,
+                        height: 110,
                         fit: BoxFit.contain,
                         gaplessPlayback: true,
                         errorBuilder: (context, error, stackTrace) {
-                          return _buildClassicGlobe(isListening, isThinking);
+                          return _buildFuturisticGlobe();
                         },
                       )
-                    : _buildClassicGlobe(isListening, isThinking),
+                    : _buildFuturisticGlobe(),
               );
             },
           ),
@@ -137,53 +162,102 @@ class _OrbWidgetState extends State<OrbWidget> with TickerProviderStateMixin {
     );
   }
 
-  Widget _buildClassicGlobe(bool isListening, bool isThinking) {
+  Widget _buildFuturisticGlobe() {
+    final colors = _getThemeColors();
+    final bool isListening = widget.state == OrbState.listening;
+    final bool isSpeaking = widget.state == OrbState.speaking;
+
     return Container(
-      width: 80,
-      height: 80,
+      width: 100,
+      height: 100,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        border: Border.all(color: Colors.white24, width: 0.5),
-        gradient: RadialGradient(
-          center: const Alignment(-0.3, -0.4),
-          colors: isListening
-              ? [const Color(0xFFFDA4AF), const Color(0xFFF43F5E), const Color(0xFF9F1239)]
-              : [const Color(0xFFC4B5FD), const Color(0xFF7C3AED), const Color(0xFF4C1D95)],
-        ),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.35), width: 1.2),
+        boxShadow: [
+          BoxShadow(
+            color: colors.first.withValues(alpha: 0.4),
+            blurRadius: 15,
+            spreadRadius: 2,
+          ),
+        ],
       ),
-      child: Stack(
-        children: [
-          // Glossy Sheen
-          Positioned(
-            top: 10,
-            left: 15,
-            child: Container(
-              width: 30,
-              height: 20,
-              decoration: const BoxDecoration(
-                shape: BoxShape.rectangle,
-                borderRadius: BorderRadius.all(Radius.elliptical(30, 20)),
+      child: ClipOval(
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            // Rotating Internal Nebula Gradient
+            AnimatedBuilder(
+              animation: _rotationController,
+              builder: (context, child) {
+                return Transform.rotate(
+                  angle: _rotationController.value * 2 * math.pi,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      gradient: SweepGradient(
+                        colors: [
+                          colors[0],
+                          colors[1],
+                          colors[2],
+                          colors[0],
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+
+            // Inner Core Shadow & Depth Overlay
+            Container(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
                 gradient: RadialGradient(
-                  colors: [Colors.white54, Colors.transparent],
+                  center: const Alignment(-0.2, -0.3),
+                  radius: 0.85,
+                  colors: [
+                    Colors.white.withValues(alpha: 0.35),
+                    Colors.transparent,
+                    Colors.black.withValues(alpha: 0.6),
+                  ],
                 ),
               ),
             ),
-          ),
-          
-          // Waveform bars (if listening)
-          if (isListening)
-            Center(
-              child: Row(
+
+            // Gloss Reflection Highlight
+            Positioned(
+              top: 8,
+              left: 18,
+              child: Container(
+                width: 38,
+                height: 18,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(20),
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.white.withValues(alpha: 0.65),
+                      Colors.white.withValues(alpha: 0.05),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
+            // Equalizer Sound Wave Bars when active
+            if (isListening || isSpeaking)
+              Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: List.generate(5, (index) {
                   return _WaveBar(
                     index: index,
-                    baseHeight: 8 + (index % 3 * 6.0),
+                    baseHeight: 10 + (index % 3 * 7.0),
+                    color: isSpeaking ? const Color(0xFF00FF87) : Colors.white,
                   );
                 }),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -192,8 +266,14 @@ class _OrbWidgetState extends State<OrbWidget> with TickerProviderStateMixin {
 class _WaveBar extends StatefulWidget {
   final int index;
   final double baseHeight;
+  final Color color;
 
-  const _WaveBar({Key? key, required this.index, required this.baseHeight}) : super(key: key);
+  const _WaveBar({
+    Key? key,
+    required this.index,
+    required this.baseHeight,
+    this.color = Colors.white,
+  }) : super(key: key);
 
   @override
   __WaveBarState createState() => __WaveBarState();
@@ -207,7 +287,7 @@ class __WaveBarState extends State<_WaveBar> with SingleTickerProviderStateMixin
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: Duration(milliseconds: 400 + (widget.index * 100)),
+      duration: Duration(milliseconds: 350 + (widget.index * 120)),
     )..repeat(reverse: true);
   }
 
@@ -223,12 +303,18 @@ class __WaveBarState extends State<_WaveBar> with SingleTickerProviderStateMixin
       animation: _controller,
       builder: (context, child) {
         return Container(
-          margin: const EdgeInsets.symmetric(horizontal: 2),
-          width: 3,
-          height: widget.baseHeight + (_controller.value * 12),
+          margin: const EdgeInsets.symmetric(horizontal: 2.5),
+          width: 3.5,
+          height: widget.baseHeight + (_controller.value * 16),
           decoration: BoxDecoration(
-            color: Colors.white70,
-            borderRadius: BorderRadius.circular(2),
+            color: widget.color.withValues(alpha: 0.9),
+            borderRadius: BorderRadius.circular(3),
+            boxShadow: [
+              BoxShadow(
+                color: widget.color.withValues(alpha: 0.6),
+                blurRadius: 4,
+              ),
+            ],
           ),
         );
       },

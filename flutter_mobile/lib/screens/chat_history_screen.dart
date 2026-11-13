@@ -1,13 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../services/api_service.dart';
+import '../services/llm_config_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/glass_container.dart';
 
 class ChatHistoryScreen extends StatefulWidget {
   final ApiService apiService;
+  final void Function(String chatId, List<Map<String, dynamic>> messages)? onResumeSession;
 
-  const ChatHistoryScreen({Key? key, required this.apiService})
-      : super(key: key);
+  const ChatHistoryScreen({
+    Key? key,
+    required this.apiService,
+    this.onResumeSession,
+  }) : super(key: key);
 
   @override
   _ChatHistoryScreenState createState() => _ChatHistoryScreenState();
@@ -68,16 +75,26 @@ class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
     }
   }
 
-  void _openSession(Map<String, dynamic> session) {
-    Navigator.push(
+  void _openSession(Map<String, dynamic> session) async {
+    await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => _ChatDetailScreen(
           apiService: widget.apiService,
           session: session,
+          onResume: widget.onResumeSession != null
+              ? (chatId, msgs) {
+                  Navigator.pop(context); // pop detail
+                  if (Navigator.canPop(context)) {
+                    Navigator.pop(context); // pop history if pushed
+                  }
+                  widget.onResumeSession!(chatId, msgs);
+                }
+              : null,
         ),
       ),
     );
+    _loadSessions();
   }
 
   String _formatDate(String? isoStr) {
@@ -110,6 +127,7 @@ class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
       appBar: AppBar(
         backgroundColor: AppTheme.background,
         centerTitle: true,
+        automaticallyImplyLeading: Navigator.canPop(context),
         title: Text(
           'CHAT HISTORY',
           style: GoogleFonts.inter(
@@ -119,10 +137,12 @@ class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
             color: AppTheme.textDim,
           ),
         ),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new, size: 18),
-          onPressed: () => Navigator.pop(context),
-        ),
+        leading: Navigator.canPop(context)
+            ? IconButton(
+                icon: const Icon(Icons.arrow_back_ios_new, size: 18),
+                onPressed: () => Navigator.pop(context),
+              )
+            : null,
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh_rounded, size: 20),
@@ -202,7 +222,7 @@ class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
       ),
       confirmDismiss: (_) async {
         await _deleteSession(chatId);
-        return false; // _loadSessions will rebuild the list
+        return false;
       },
       child: GestureDetector(
         onTap: () => _openSession(session),
@@ -216,7 +236,6 @@ class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
           ),
           child: Row(
             children: [
-              // Avatar / icon
               Container(
                 width: 42,
                 height: 42,
@@ -228,7 +247,6 @@ class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
                     color: AppTheme.accent, size: 20),
               ),
               const SizedBox(width: 14),
-              // Content
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -266,7 +284,6 @@ class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
                   ],
                 ),
               ),
-              // Delete button
               IconButton(
                 icon: const Icon(Icons.delete_outline_rounded,
                     color: AppTheme.textDim, size: 18),
@@ -281,15 +298,19 @@ class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
   }
 }
 
-// ── Chat Detail Screen ─────────────────────────────────────────────────────
+// ── Interactive Chat Detail & Resume Screen ────────────────────────────────
 
 class _ChatDetailScreen extends StatefulWidget {
   final ApiService apiService;
   final Map<String, dynamic> session;
+  final void Function(String chatId, List<Map<String, dynamic>> messages)? onResume;
 
-  const _ChatDetailScreen(
-      {Key? key, required this.apiService, required this.session})
-      : super(key: key);
+  const _ChatDetailScreen({
+    Key? key,
+    required this.apiService,
+    required this.session,
+    this.onResume,
+  }) : super(key: key);
 
   @override
   __ChatDetailScreenState createState() => __ChatDetailScreenState();
@@ -298,6 +319,9 @@ class _ChatDetailScreen extends StatefulWidget {
 class __ChatDetailScreenState extends State<_ChatDetailScreen> {
   List<dynamic> _messages = [];
   bool _loading = true;
+  bool _sending = false;
+  final TextEditingController _inputController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
 
   @override
   void initState() {
@@ -305,14 +329,72 @@ class __ChatDetailScreenState extends State<_ChatDetailScreen> {
     _loadMessages();
   }
 
+  @override
+  void dispose() {
+    _inputController.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          _scrollController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOutCubic,
+        );
+      }
+    });
+  }
+
   Future<void> _loadMessages() async {
     final msgs = await widget.apiService
         .getChatMessages(widget.session['chat_id'] as String);
     if (mounted) {
       setState(() {
-        _messages = msgs;
+        _messages = List<dynamic>.from(msgs);
         _loading = false;
       });
+      _scrollToBottom();
+    }
+  }
+
+  Future<void> _sendReply(String text) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty || _sending) return;
+    final chatId = widget.session['chat_id'] as String;
+    _inputController.clear();
+
+    setState(() {
+      _messages.add({'role': 'user', 'content': trimmed});
+      _sending = true;
+    });
+    _scrollToBottom();
+
+    final prefs = await SharedPreferences.getInstance();
+    final config = await LLMConfigService().loadConfig();
+    final response = await widget.apiService.sendQuery(
+      query: trimmed,
+      isVoice: false,
+      language: prefs.getString('language') ?? 'English',
+      assistantName: prefs.getString('assistant_name') ?? 'Kruuboo',
+      llmProvider: config?.provider ?? 'Local',
+      llmModel: config?.model ?? 'gemma-litert',
+      apiKey: config?.apiKey ?? '',
+      allowWebSearch: prefs.getBool('web_search') ?? true,
+      chatId: chatId,
+    );
+
+    if (mounted) {
+      setState(() {
+        _sending = false;
+        _messages.add({
+          'role': 'assistant',
+          'content': (response?['response'] ?? 'Could not reach Kruuboo backend.').toString(),
+        });
+      });
+      _scrollToBottom();
     }
   }
 
@@ -322,6 +404,7 @@ class __ChatDetailScreenState extends State<_ChatDetailScreen> {
     final title = firstMsg.length > 30
         ? '${firstMsg.substring(0, 30)}…'
         : firstMsg;
+    final chatId = widget.session['chat_id'] as String;
 
     return Scaffold(
       backgroundColor: AppTheme.background,
@@ -339,25 +422,96 @@ class __ChatDetailScreenState extends State<_ChatDetailScreen> {
           icon: const Icon(Icons.arrow_back_ios_new, size: 18),
           onPressed: () => Navigator.pop(context),
         ),
+        actions: [
+          if (widget.onResume != null && !_loading)
+            TextButton.icon(
+              icon: const Icon(Icons.open_in_new_rounded, size: 15, color: Color(0xFF00F2FE)),
+              label: const Text(
+                "Main Chat",
+                style: TextStyle(color: Color(0xFF00F2FE), fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+              onPressed: () {
+                final converted = _messages
+                    .map<Map<String, dynamic>>((m) => {
+                          'role': (m['role'] ?? 'user').toString(),
+                          'content': (m['content'] ?? '').toString(),
+                        })
+                    .toList();
+                widget.onResume!(chatId, converted);
+              },
+            ),
+        ],
         elevation: 0,
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(0.5),
           child: Container(height: 0.5, color: AppTheme.border),
         ),
       ),
-      body: _loading
-          ? const Center(
-              child: CircularProgressIndicator(color: AppTheme.accent))
-          : _messages.isEmpty
-              ? Center(
-                  child: Text('No messages',
-                      style: GoogleFonts.inter(color: AppTheme.textDim)))
-              : ListView.builder(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  itemCount: _messages.length,
-                  itemBuilder: (_, i) => _buildBubble(_messages[i]),
+      body: SafeArea(
+        child: Column(
+          children: [
+            Expanded(
+              child: _loading
+                  ? const Center(
+                      child: CircularProgressIndicator(color: AppTheme.accent))
+                  : _messages.isEmpty
+                      ? Center(
+                          child: Text('No messages',
+                              style: GoogleFonts.inter(color: AppTheme.textDim)))
+                      : ListView.builder(
+                          controller: _scrollController,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 12),
+                          itemCount: _messages.length,
+                          itemBuilder: (_, i) => _buildBubble(_messages[i]),
+                        ),
+            ),
+            if (_sending)
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                child: LinearProgressIndicator(
+                  backgroundColor: Colors.transparent,
+                  color: Color(0xFF6B4CFF),
                 ),
+              ),
+            // Inline Reply Input Bar so past conversations are always interactive
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+              decoration: const BoxDecoration(
+                color: Color(0xFF0A0A0E),
+                border: Border(top: BorderSide(color: AppTheme.border, width: 0.5)),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: GlassContainer(
+                      borderRadius: 24,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: TextField(
+                        controller: _inputController,
+                        textInputAction: TextInputAction.send,
+                        onSubmitted: _sendReply,
+                        style: const TextStyle(color: Colors.white, fontSize: 14),
+                        decoration: const InputDecoration(
+                          hintText: "Continue this conversation...",
+                          hintStyle: TextStyle(color: AppTheme.textDim, fontSize: 13),
+                          border: InputBorder.none,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FloatingActionButton.small(
+                    onPressed: () => _sendReply(_inputController.text),
+                    backgroundColor: const Color(0xFF6B4CFF),
+                    child: const Icon(Icons.send_rounded, size: 17, color: Colors.white),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -388,7 +542,7 @@ class __ChatDetailScreenState extends State<_ChatDetailScreen> {
             width: 0.5,
           ),
         ),
-        child: Text(
+        child: SelectableText(
           content,
           style: GoogleFonts.inter(
               fontSize: 14, color: AppTheme.text, height: 1.5),

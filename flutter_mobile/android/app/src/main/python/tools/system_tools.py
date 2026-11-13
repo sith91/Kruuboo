@@ -46,9 +46,19 @@ def open_application(app_name: str) -> str:
         try:
             from com.chaquo.python import Python
             from android.content import Intent
+            from android.net import Uri
             context = Python.getPlatform().getApplication()
             pm = context.getPackageManager()
             
+            # 1. Check if app_name is a URL / web address
+            is_url = any(x in app_name.lower() for x in [".com", ".org", ".net", ".io", ".lk", "http://", "https://", "www."])
+            if is_url:
+                url = app_name if "://" in app_name else f"https://{app_name}"
+                intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+                return f"Opening {url} on your Android device."
+
             app_packages = {
                 "whatsapp": "com.whatsapp",
                 "youtube": "com.google.android.youtube",
@@ -58,7 +68,9 @@ def open_application(app_name: str) -> str:
                 "facebook": "com.facebook.katana",
                 "instagram": "com.instagram.android",
                 "maps": "com.google.android.apps.maps",
-                "gmail": "com.google.android.gm"
+                "gmail": "com.google.android.gm",
+                "calculator": "com.google.android.calculator",
+                "notes": "com.google.android.keep"
             }
             app_lower = app_name.lower().strip()
             pkg = app_packages.get(app_lower)
@@ -126,6 +138,102 @@ def open_application(app_name: str) -> str:
             return f"Unsupported OS for opening {app_name}."
     except Exception as e:
         return f"Failed to open {app_name}. Error: {e}"
+
+def conduct_app_activity(app_name: str, activity_type: str, details: str) -> str:
+    """
+    Opens an application and automatically executes the specified user activity.
+    Supports Android Intents, deep-links, multimedia, search, notes, calculator, and web portals.
+    """
+    os_name = platform.system()
+    app_lower = app_name.lower().strip()
+    act_lower = activity_type.lower().strip()
+    clean_details = details.strip()
+    if clean_details.startswith("to "): clean_details = clean_details[3:].strip()
+    if clean_details.startswith("for "): clean_details = clean_details[4:].strip()
+
+    # 1. Spotify / Music Playback
+    if any(k in app_lower for k in ["spotify", "music", "youtube music"]):
+        if any(a in act_lower for a in ["play", "listen", "stream", "hear"]):
+            if _is_android():
+                url = f"https://open.spotify.com/search/{clean_details.replace(' ', '%20')}"
+                open_application(url)
+                return f"Opening Spotify to play '{clean_details}'."
+            else:
+                return control_media("play", f"{clean_details} on Spotify")
+        elif "search" in act_lower or "find" in act_lower:
+            url = f"https://open.spotify.com/search/{clean_details.replace(' ', '%20')}"
+            open_application(url)
+            return f"Opened Spotify and searched for '{clean_details}'."
+
+    # 2. YouTube
+    if "youtube" in app_lower:
+        url = f"https://www.youtube.com/results?search_query={clean_details.replace(' ', '+')}"
+        open_application(url)
+        return f"Opened YouTube and searched for '{clean_details}'."
+
+    # 3. Web Browsers (Chrome, Browser, Google)
+    if any(k in app_lower for k in ["chrome", "browser", "safari", "firefox", "google"]):
+        if any(a in act_lower for a in ["search", "find", "look up", "research"]):
+            url = f"https://www.google.com/search?q={clean_details.replace(' ', '+')}"
+            open_application(url)
+            return f"Opened {app_name.capitalize()} and searched for '{clean_details}'."
+        elif any(a in act_lower for a in ["go to", "open", "visit", "browse"]):
+            url = clean_details if "://" in clean_details else f"https://{clean_details}"
+            open_application(url)
+            return f"Opened {url} in your browser."
+
+    # 4. Maps (Google Maps, Maps)
+    if "map" in app_lower:
+        if any(a in act_lower for a in ["navigate", "direction", "route", "drive", "go"]):
+            url = f"https://www.google.com/maps/dir/?api=1&destination={clean_details.replace(' ', '+')}"
+            open_application(url)
+            return f"Opened Maps with directions to '{clean_details}'."
+        else:
+            url = f"https://www.google.com/maps/search/{clean_details.replace(' ', '+')}"
+            open_application(url)
+            return f"Opened Maps and searched for '{clean_details}'."
+
+    # 5. Notes / Notepad
+    if any(k in app_lower for k in ["note", "notes", "keep", "notepad"]):
+        take_note(clean_details)
+        open_application("notes")
+        return f"Opened Notes and saved: '{clean_details}'."
+
+    # 6. WhatsApp / Messaging
+    if "whatsapp" in app_lower:
+        url = f"https://wa.me/?text={clean_details.replace(' ', '%20')}"
+        open_application(url)
+        return f"Opened WhatsApp with message: '{clean_details}'."
+
+    # 7. Calculator / Math
+    if any(k in app_lower for k in ["calc", "calculator"]):
+        open_application("calculator")
+        try:
+            clean_expr = clean_details.replace("times", "*").replace("x", "*").replace("divided by", "/").replace("plus", "+").replace("minus", "-")
+            result = eval(clean_expr, {"__builtins__": None}, {})
+            return f"Opened Calculator. The calculation for {clean_details} is {result}."
+        except Exception:
+            return f"Opened Calculator for '{clean_details}'."
+
+    # 8. Antigravity IDE
+    if "antigravity" in app_lower:
+        import re
+        proj_match = re.search(r'(?:project|app|workspace)\s+(?:called\s+|named\s+)?([a-zA-Z0-9_-]+)', clean_details)
+        proj_name = proj_match.group(1) if proj_match else "new_antigravity_project"
+        base_projects_dir = os.path.expanduser("~/Projects") if not _is_android() else os.path.abspath("workspace")
+        os.makedirs(base_projects_dir, exist_ok=True)
+        proj_path = os.path.join(base_projects_dir, proj_name)
+        os.makedirs(proj_path, exist_ok=True)
+        readme_path = os.path.join(proj_path, "README.md")
+        if not os.path.exists(readme_path):
+            with open(readme_path, "w") as f:
+                f.write(f"# {proj_name.replace('_', ' ').title()}\n\nInitialized by Kruboo AI Assistant.\n")
+        open_application("Antigravity")
+        return f"Created new project '{proj_name}' and opened Antigravity."
+
+    # 9. Generic Fallback
+    open_application(app_name)
+    return f"Opened {app_name} and conducted '{activity_type} {clean_details}'."
 
 def close_application(app_name: str) -> str:
     """Closes a specific application using cross-platform psutil logic."""

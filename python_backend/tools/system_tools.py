@@ -1,6 +1,7 @@
 import os
 import subprocess
 import platform
+import urllib.parse
 
 # Popular web services that should open in browser, not as local apps
 WEB_SERVICES = {
@@ -96,7 +97,6 @@ def open_application(app_name: str) -> str:
 
         # 2. Check if app_name is a URL / domain
         is_url = any(x in app_lower for x in [".com", ".org", ".net", ".io", ".lk", "http://", "https://", "www."])
-        
         if is_url:
             url = app_name if "://" in app_name else f"https://{app_name}"
             if os_name == "Darwin":
@@ -107,25 +107,42 @@ def open_application(app_name: str) -> str:
                 subprocess.Popen(["xdg-open", url])
             return f"Opening {url} in your browser."
 
-        # 3. Try to open as a local application
+        # 3. Dynamic App Discovery & Resolution
+        from tools.app_discovery import AppDiscoveryEngine
+        resolved = AppDiscoveryEngine.resolve_app(app_name)
+
+        if resolved:
+            real_name = resolved["name"]
+            if os_name == "Darwin":
+                subprocess.Popen(["open", "-a", real_name])
+                return f"Opened {real_name}."
+            elif os_name == "Windows":
+                os.startfile(resolved["path"])
+                return f"Opened {real_name}."
+            elif os_name == "Linux":
+                subprocess.Popen([resolved["path"]])
+                return f"Opened {real_name}."
+
+        # 4. App not installed -> Fallback to web search on default browser
+        search_url = f"https://www.google.com/search?q={urllib.parse.quote(app_name)}"
         if os_name == "Darwin":
-            res = subprocess.run(["open", "-a", app_name], capture_output=True, text=True)
-            if res.returncode != 0:
-                # Last resort: open as a web search
-                search_url = f"https://www.google.com/search?q={app_name.replace(' ', '+')}"
-                subprocess.Popen(["open", search_url])
-                return f"Could not find '{app_name}' installed. Searching the web for it instead."
-            return f"Opened {app_name}."
+            subprocess.Popen(["open", search_url])
         elif os_name == "Windows":
-            os.startfile(app_name)
-            return f"Opened {app_name}."
+            os.startfile(search_url)
         elif os_name == "Linux":
-            subprocess.Popen([app_name])
-            return f"Opened {app_name}."
-        else:
-            return f"Unsupported OS for opening {app_name}."
+            subprocess.Popen(["xdg-open", search_url])
+        return f"'{app_name}' is not installed on your computer. Searching the web for it in your browser."
+
     except Exception as e:
         return f"Failed to open {app_name}. Error: {e}"
+
+def conduct_app_activity(app_name: str, activity_type: str, details: str) -> str:
+    """
+    Opens an application and automatically executes the specified user activity.
+    Uses dynamic application discovery and falls back to default web search if the app is missing.
+    """
+    from tools.app_discovery import AppDiscoveryEngine
+    return AppDiscoveryEngine.execute_app_action(app_name, activity_type, details)
 
 def close_application(app_name: str) -> str:
     """Closes a specific application using cross-platform psutil logic."""
@@ -445,33 +462,227 @@ def control_media(command: str, track_query: str = "") -> str:
         return f"Media control error: {e}"
 
 def messaging_tool(platform: str, recipient: str = "", message: str = "") -> str:
-    """Handles deep-link messaging for WhatsApp, Viber, and Email."""
+    """Handles deep-link messaging and intelligent UI automation for WhatsApp, Telegram, Viber, and Email."""
     import urllib.parse
     import platform as platform_sys
     os_name = platform_sys.system()
     
     try:
-        encoded_msg = urllib.parse.quote(message)
-        url = ""
+        clean_msg = message.strip()
+        if (clean_msg.startswith('"') and clean_msg.endswith('"')) or (clean_msg.startswith("'") and clean_msg.endswith("'")):
+            clean_msg = clean_msg[1:-1].strip()
+
+        encoded_msg = urllib.parse.quote(clean_msg)
         plat_lower = platform.lower()
+        recipient_info = f" to {recipient}" if recipient else ""
         
+        # 1. WhatsApp Automation
         if "whatsapp" in plat_lower:
-            url = f"whatsapp://send?text={encoded_msg}"
-            if recipient: url += f"&phone={recipient}"
-        elif "viber" in plat_lower:
-            url = f"viber://forward?text={encoded_msg}"
-        elif "email" in plat_lower or "gmail" in plat_lower or "zoho" in plat_lower:
-            # mailto:recipient?body=message
-            url = f"mailto:{recipient}?body={encoded_msg}"
+            digits = ''.join(c for c in recipient if c.isdigit() or c == '+')
+            if len(digits) >= 7:
+                url = f"whatsapp://send?phone={digits}&text={encoded_msg}"
+                if os_name == "Darwin":
+                    subprocess.Popen(["open", "-a", "WhatsApp", url])
+                elif os_name == "Windows":
+                    os.startfile(url)
+                elif os_name == "Linux":
+                    subprocess.Popen(["xdg-open", url])
+                return f"Opening WhatsApp to send '{clean_msg}' to {recipient}."
             
-        if url:
+            # Recipient is a contact name — attempt intelligent UI automation on macOS
+            if os_name == "Darwin" and recipient:
+                clean_rec_esc = recipient.replace('"', '\\"')
+                clean_msg_esc = clean_msg.replace('"', '\\"')
+                script = f'''
+                tell application "WhatsApp" to activate
+                delay 0.5
+                tell application "System Events"
+                    tell process "WhatsApp"
+                        -- Focus search bar
+                        keystroke "f" using {{command down}}
+                        delay 0.3
+                        keystroke "{clean_rec_esc}"
+                        delay 0.7
+                        key code 36 -- Return to select contact
+                        delay 0.4
+                        set the clipboard to "{clean_msg_esc}"
+                        delay 0.2
+                        keystroke "v" using {{command down}}
+                        delay 0.3
+                        key code 36 -- Return to send message
+                    end tell
+                end tell
+                '''
+                res = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=6)
+                if res.returncode == 0:
+                    return f"Found {recipient} on WhatsApp and sent: '{clean_msg}'."
+                else:
+                    # Fallback to direct app open if keystroke permission is restricted by macOS
+                    url = f"whatsapp://send?text={encoded_msg}"
+                    subprocess.Popen(["open", "-a", "WhatsApp", url])
+                    return f"Opening WhatsApp with message '{clean_msg}' for {recipient}."
+            else:
+                url = f"whatsapp://send?text={encoded_msg}"
+                if os_name == "Darwin":
+                    subprocess.Popen(["open", "-a", "WhatsApp", url])
+                elif os_name == "Windows":
+                    os.startfile(url)
+                elif os_name == "Linux":
+                    subprocess.Popen(["xdg-open", url])
+                return f"Opening WhatsApp to send '{clean_msg}'{recipient_info}."
+
+        # 2. Telegram Automation
+        elif "telegram" in plat_lower:
+            if os_name == "Darwin" and recipient:
+                clean_rec_esc = recipient.replace('"', '\\"')
+                clean_msg_esc = clean_msg.replace('"', '\\"')
+                script = f'''
+                tell application "Telegram" to activate
+                delay 0.5
+                tell application "System Events"
+                    tell process "Telegram"
+                        keystroke "k" using {{command down}}
+                        delay 0.3
+                        keystroke "{clean_rec_esc}"
+                        delay 0.7
+                        key code 36 -- Return
+                        delay 0.4
+                        set the clipboard to "{clean_msg_esc}"
+                        delay 0.2
+                        keystroke "v" using {{command down}}
+                        delay 0.3
+                        key code 36 -- Send
+                    end tell
+                end tell
+                '''
+                res = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=6)
+                if res.returncode == 0:
+                    return f"Found {recipient} on Telegram and sent: '{clean_msg}'."
+            url = f"tg://msg?text={encoded_msg}"
+            if os_name == "Darwin":
+                subprocess.Popen(["open", "-a", "Telegram", url])
+            elif os_name == "Windows":
+                os.startfile(url)
+            elif os_name == "Linux":
+                subprocess.Popen(["xdg-open", url])
+            return f"Opening Telegram to send '{clean_msg}'{recipient_info}."
+
+        # 3. Slack Automation
+        elif "slack" in plat_lower:
+            if os_name == "Darwin" and recipient:
+                clean_rec_esc = recipient.replace('"', '\\"')
+                clean_msg_esc = clean_msg.replace('"', '\\"')
+                script = f'''
+                tell application "Slack" to activate
+                delay 0.5
+                tell application "System Events"
+                    tell process "Slack"
+                        keystroke "k" using {{command down}}
+                        delay 0.3
+                        keystroke "{clean_rec_esc}"
+                        delay 0.7
+                        key code 36 -- Return
+                        delay 0.4
+                        set the clipboard to "{clean_msg_esc}"
+                        delay 0.2
+                        keystroke "v" using {{command down}}
+                        delay 0.3
+                        key code 36 -- Send
+                    end tell
+                end tell
+                '''
+                res = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=6)
+                if res.returncode == 0:
+                    return f"Found {recipient} on Slack and sent: '{clean_msg}'."
+            if os_name == "Darwin":
+                subprocess.Popen(["open", "-a", "Slack"])
+            return f"Opening Slack to send '{clean_msg}'{recipient_info}."
+
+        # 4. Apple Messages (iMessage / SMS)
+        elif any(m in plat_lower for m in ["imessage", "sms", "messages", "apple message", "text"]):
+            if os_name == "Darwin" and recipient:
+                clean_rec_esc = recipient.replace('"', '\\"')
+                clean_msg_esc = clean_msg.replace('"', '\\"')
+                script = f'''
+                tell application "Messages" to activate
+                delay 0.5
+                tell application "System Events"
+                    tell process "Messages"
+                        keystroke "n" using {{command down}}
+                        delay 0.3
+                        keystroke "{clean_rec_esc}"
+                        delay 0.6
+                        key code 36 -- Select recipient
+                        delay 0.3
+                        key code 48 -- Tab into message area
+                        delay 0.2
+                        set the clipboard to "{clean_msg_esc}"
+                        keystroke "v" using {{command down}}
+                        delay 0.3
+                        key code 36 -- Send message
+                    end tell
+                end tell
+                '''
+                res = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=6)
+                if res.returncode == 0:
+                    return f"Sent iMessage to {recipient}: '{clean_msg}'."
+            if os_name == "Darwin":
+                subprocess.Popen(["open", "-a", "Messages"])
+            return f"Opening Messages to send '{clean_msg}'{recipient_info}."
+
+        # 5. Viber Automation
+        elif "viber" in plat_lower:
+            if os_name == "Darwin" and recipient:
+                clean_rec_esc = recipient.replace('"', '\\"')
+                clean_msg_esc = clean_msg.replace('"', '\\"')
+                script = f'''
+                tell application "Viber" to activate
+                delay 0.5
+                tell application "System Events"
+                    tell process "Viber"
+                        keystroke "f" using {{command down}}
+                        delay 0.3
+                        keystroke "{clean_rec_esc}"
+                        delay 0.7
+                        key code 36 -- Return
+                        delay 0.4
+                        set the clipboard to "{clean_msg_esc}"
+                        delay 0.2
+                        keystroke "v" using {{command down}}
+                        delay 0.3
+                        key code 36 -- Send
+                    end tell
+                end tell
+                '''
+                res = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=6)
+                if res.returncode == 0:
+                    return f"Found {recipient} on Viber and sent: '{clean_msg}'."
+            url = f"viber://forward?text={encoded_msg}"
+            if os_name == "Darwin":
+                subprocess.Popen(["open", "-a", "Viber", url])
+            elif os_name == "Windows":
+                os.startfile(url)
+            elif os_name == "Linux":
+                subprocess.Popen(["xdg-open", url])
+            return f"Opening Viber to send '{clean_msg}'{recipient_info}."
+
+        # 6. Email / Gmail Automation
+        elif any(e in plat_lower for e in ["email", "gmail", "mail", "zoho"]):
+            url = f"mailto:{recipient}?body={encoded_msg}"
             if os_name == "Darwin":
                 subprocess.Popen(["open", url])
             elif os_name == "Windows":
                 os.startfile(url)
-            return f"Opening {platform} to compose your message..."
-        
-        return f"Platform '{platform}' is not supported yet for deep-linking."
+            elif os_name == "Linux":
+                subprocess.Popen(["xdg-open", url])
+            return f"Opening Mail to compose message to {recipient}."
+
+        else:
+            url = f"whatsapp://send?text={encoded_msg}"
+            if os_name == "Darwin":
+                subprocess.Popen(["open", "-a", "WhatsApp", url])
+            return f"Opening Messages to send '{clean_msg}'{recipient_info}."
+
     except Exception as e:
         return f"Failed to trigger messaging. Error: {e}"
 

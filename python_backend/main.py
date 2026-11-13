@@ -7,9 +7,13 @@ import uvicorn
 import os
 import io
 import json
+import base64
+import asyncio
 from tools.stt import transcribe_audio_bytes
 from tools.sync_manager import LocalSyncManager
 from tools.automation_engine import AutomationEngine
+from tools.streaming_vad import SileroVADStream
+from tools.piper_tts import PiperTTSEngine, SentenceStreamBuffer
 
 import socket
 
@@ -99,65 +103,231 @@ async def websocket_endpoint(websocket: WebSocket, token: str):
         return
     
     await manager.connect(websocket)
+    vad = SileroVADStream()
+    active_chat_task: Optional[asyncio.Task] = None
+    piper_tts = PiperTTSEngine.get_instance()
+
+    async def cancel_active_task():
+        nonlocal active_chat_task
+        if active_chat_task and not active_chat_task.done():
+            active_chat_task.cancel()
+            try:
+                await active_chat_task
+            except (asyncio.CancelledError, Exception):
+                pass
+            active_chat_task = None
+            try:
+                await websocket.send_json({"type": "interrupt", "reason": "barge_in"})
+            except Exception:
+                pass
+
+    async def handle_streaming_response(query_data: dict, stream_audio: bool = False):
+        query = query_data.get("query")
+        if not query:
+            return
+        
+        print(f"WS: Streaming query: {query} (stream_audio={stream_audio})")
+        # Broadcast user message first to all devices
+        await manager.broadcast({"type": "message", "role": "user", "content": query})
+        
+        full_response = ""
+        sentence_buffer = SentenceStreamBuffer()
+        lock_training()
+        loop = asyncio.get_running_loop()
+
+        def get_voice_error_summary(error_text: str) -> str:
+            err_lower = error_text.lower()
+            if any(k in err_lower for k in ["503", "high demand", "overloaded", "service busy", "unavailable"]):
+                return "The AI servers are currently busy. Please try again in a moment, or switch to a local model in Settings."
+            if any(k in err_lower for k in ["404", "not found"]):
+                return "The selected model is unavailable. Please choose another model in Settings."
+            if any(k in err_lower for k in ["429", "rate limit"]):
+                return "The rate limit was reached. Please wait a moment or switch models in Settings."
+            if any(k in err_lower for k in ["402", "balance", "billing"]):
+                return "Your API account balance is exhausted. Please check Settings."
+            if any(k in err_lower for k in ["401", "403", "api key", "authentication"]):
+                return "Please check your API key in Settings."
+            if any(k in err_lower for k in ["offline", "connection refused"]):
+                return "Could not connect to the local model server."
+            return "Sorry, I encountered an issue connecting to the AI service."
+
+        is_error_response = False
+        try:
+            async for chunk in stream_user_query(
+                query=query,
+                language=query_data.get("language", "en-US"),
+                assistant_name=query_data.get("assistant_name", "Assistant"),
+                provider=query_data.get("llm_provider", "local"),
+                model=query_data.get("llm_model", "llama-3"),
+                api_key=query_data.get("api_key", ""),
+                allow_web_search=query_data.get("allow_web_search", True),
+                feeling=query_data.get("feeling", "professional"),
+                chat_id=query_data.get("chat_id", "default"),
+                image=query_data.get("image", None),
+                privacy_mode=query_data.get("privacy_mode", False),
+                custom_base_url=query_data.get("custom_base_url", "")
+            ):
+                try:
+                    chunk_str = chunk.decode() if isinstance(chunk, bytes) else chunk
+                    chunk_data = json.loads(chunk_str.strip())
+                    token = chunk_data.get('token', '')
+                    action = chunk_data.get('action', '')
+
+                    if token:
+                        full_response += token
+                        await websocket.send_json({"type": "chat_token", "payload": chunk_data})
+
+                        if action == "error" or "⚠️" in token:
+                            is_error_response = True
+                            if stream_audio and piper_tts.is_available:
+                                voice_error = get_voice_error_summary(token)
+                                wav_bytes = await loop.run_in_executor(None, piper_tts.synthesize_wav, voice_error)
+                                if wav_bytes:
+                                    b64_audio = base64.b64encode(wav_bytes).decode('utf-8')
+                                    await websocket.send_json({
+                                        "type": "audio_chunk",
+                                        "payload": {
+                                            "text": voice_error,
+                                            "audio_base64": b64_audio,
+                                            "format": "wav",
+                                            "sample_rate": piper_tts.sample_rate
+                                        }
+                                    })
+                        elif not is_error_response and stream_audio and piper_tts.is_available:
+                            ready_clauses = sentence_buffer.add_token(token)
+                            for clause in ready_clauses:
+                                wav_bytes = await loop.run_in_executor(None, piper_tts.synthesize_wav, clause)
+                                if wav_bytes:
+                                    b64_audio = base64.b64encode(wav_bytes).decode('utf-8')
+                                    await websocket.send_json({
+                                        "type": "audio_chunk",
+                                        "payload": {
+                                            "text": clause,
+                                            "audio_base64": b64_audio,
+                                            "format": "wav",
+                                            "sample_rate": piper_tts.sample_rate
+                                        }
+                                    })
+                except asyncio.CancelledError:
+                    raise
+                except Exception as ex:
+                    pass
+
+            if not is_error_response and stream_audio and piper_tts.is_available:
+                remaining_clause = sentence_buffer.flush()
+                if remaining_clause:
+                    wav_bytes = await loop.run_in_executor(None, piper_tts.synthesize_wav, remaining_clause)
+                    if wav_bytes:
+                        b64_audio = base64.b64encode(wav_bytes).decode('utf-8')
+                        await websocket.send_json({
+                            "type": "audio_chunk",
+                            "payload": {
+                                "text": remaining_clause,
+                                "audio_base64": b64_audio,
+                                "format": "wav",
+                                "sample_rate": piper_tts.sample_rate
+                            }
+                        })
+
+            # After stream ends, broadcast full assistant message to sync other devices
+            await manager.broadcast({"type": "message", "role": "assistant", "content": full_response})
+            await websocket.send_json({"type": "chat_done"})
+        except asyncio.CancelledError:
+            print(f"[WS] Response generation cancelled (Interruption / Barge-in)")
+            await websocket.send_json({"type": "chat_cancelled"})
+        finally:
+            unlock_training()
+
     try:
         while True:
-            # Handle incoming messages (bidirectional interaction)
-            data = await websocket.receive_json()
-            
-            # 1. Handle Chat Queries
-            if data.get("type") == "chat_query":
-                query_data = data.get("payload", {})
-                query = query_data.get("query")
-                if not query: continue
-                
-                print(f"WS: Received query: {query}")
-                
-                # Broadcast user message first to all devices
-                await manager.broadcast({"type": "message", "role": "user", "content": query})
-                
-                full_response = ""
-                lock_training()
-                try:
-                    # Stream the assistant response directly over the WebSocket
-                    async for chunk in stream_user_query(
-                        query=query,
-                        language=query_data.get("language", "en-US"),
-                        assistant_name=query_data.get("assistant_name", "Assistant"),
-                        provider=query_data.get("llm_provider", "local"),
-                        model=query_data.get("llm_model", "llama-3"),
-                        api_key=query_data.get("api_key", ""),
-                        allow_web_search=query_data.get("allow_web_search", True),
-                        feeling=query_data.get("feeling", "professional"),
-                        chat_id=query_data.get("chat_id", "default"),
-                        image=query_data.get("image", None),
-                        privacy_mode=query_data.get("privacy_mode", False)
-                    ):
-                        try:
-                            # Extract token for broadcasting later
-                            chunk_str = chunk.decode() if isinstance(chunk, bytes) else chunk
-                            chunk_data = json.loads(chunk_str.strip())
-                            if 'token' in chunk_data:
-                                full_response += chunk_data['token']
-                            
-                            # Send token to the specific requester
-                            await websocket.send_json({"type": "chat_token", "payload": chunk_data})
-                        except:
-                            pass
-                finally:
-                    unlock_training()
-                
-                # After stream ends, broadcast full assistant message to sync other devices
-                await manager.broadcast({"type": "message", "role": "assistant", "content": full_response})
-                await websocket.send_json({"type": "chat_done"})
+            # Handle incoming messages (bidirectional interaction: text and binary)
+            message = await websocket.receive()
+            if message.get("type") == "websocket.disconnect":
+                break
 
-            # 2. Handle Keep-Alive or other message types
-            elif data.get("type") == "ping":
-                await websocket.send_json({"type": "pong"})
+            if "bytes" in message and message["bytes"]:
+                # Raw PCM audio bytes from mic
+                raw_chunk = message["bytes"]
+                event, speech_bytes, prob = vad.process_chunk(raw_chunk)
+
+                if event == "speech_start":
+                    await cancel_active_task()
+                    await websocket.send_json({"type": "vad_event", "status": "speech_started", "prob": prob})
+
+                elif event == "speech_end" and speech_bytes:
+                    await websocket.send_json({"type": "vad_event", "status": "speech_ended"})
+                    # Transcribe completed audio
+                    wav_bytes = vad.pcm_to_wav_bytes(speech_bytes)
+                    loop = asyncio.get_running_loop()
+                    transcribed_text = await loop.run_in_executor(None, transcribe_audio_bytes, wav_bytes)
+                    if transcribed_text and transcribed_text.strip():
+                        print(f"[WS Voice] Transcribed: {transcribed_text}")
+                        await websocket.send_json({"type": "speech_transcribed", "text": transcribed_text})
+                        await cancel_active_task()
+                        active_chat_task = asyncio.create_task(handle_streaming_response({
+                            "query": transcribed_text,
+                            "language": "en-US",
+                        }, stream_audio=True))
+
+            elif "text" in message and message["text"]:
+                data = json.loads(message["text"])
+                msg_type = data.get("type")
+
+                # 1. Handle Explicit Interruption
+                if msg_type == "interrupt":
+                    await cancel_active_task()
+                    await websocket.send_json({"type": "interrupt_ack"})
+
+                # 2. Handle Base64 Encoded Audio Frame
+                elif msg_type == "audio_frame":
+                    payload = data.get("payload", {})
+                    b64_data = payload.get("data", "")
+                    if b64_data:
+                        raw_chunk = base64.b64decode(b64_data)
+                        event, speech_bytes, prob = vad.process_chunk(raw_chunk)
+
+                        if event == "speech_start":
+                            await cancel_active_task()
+                            await websocket.send_json({"type": "vad_event", "status": "speech_started", "prob": prob})
+
+                        elif event == "speech_end" and speech_bytes:
+                            await websocket.send_json({"type": "vad_event", "status": "speech_ended"})
+                            wav_bytes = vad.pcm_to_wav_bytes(speech_bytes)
+                            loop = asyncio.get_running_loop()
+                            lang = payload.get("language", "en-US")
+                            api_key = payload.get("api_key", None)
+                            transcribed_text = await loop.run_in_executor(None, transcribe_audio_bytes, wav_bytes, lang, api_key)
+                            if transcribed_text and transcribed_text.strip():
+                                print(f"[WS Voice] Transcribed: {transcribed_text}")
+                                await websocket.send_json({"type": "speech_transcribed", "text": transcribed_text})
+                                await cancel_active_task()
+                                active_chat_task = asyncio.create_task(handle_streaming_response({
+                                    "query": transcribed_text,
+                                    "language": lang,
+                                    "assistant_name": payload.get("assistant_name", "Assistant"),
+                                    "llm_provider": payload.get("llm_provider", "local"),
+                                    "llm_model": payload.get("llm_model", "llama-3"),
+                                    "api_key": api_key or "",
+                                }, stream_audio=payload.get("stream_audio", True)))
+
+                # 3. Handle Chat Queries
+                elif msg_type == "chat_query":
+                    query_data = data.get("payload", {})
+                    stream_audio = data.get("stream_audio", False)
+                    await cancel_active_task()
+                    active_chat_task = asyncio.create_task(handle_streaming_response(query_data, stream_audio=stream_audio))
+
+                # 4. Handle Keep-Alive
+                elif msg_type == "ping":
+                    await websocket.send_json({"type": "pong"})
 
     except WebSocketDisconnect:
-        manager.disconnect(websocket)
+        pass
     except Exception as e:
         print(f"WS Error: {e}")
+    finally:
+        if active_chat_task and not active_chat_task.done():
+            active_chat_task.cancel()
         manager.disconnect(websocket)
 
 @app.on_event("startup")
@@ -251,6 +421,7 @@ class QueryRequest(BaseModel):
     feeling: str = "professional"
     image: str = None
     privacy_mode: bool = False
+    custom_base_url: str = ""
 
 class QueryResponse(BaseModel):
     response: str
@@ -353,7 +524,8 @@ async def process_query_stream(request: QueryRequest):
                 allow_web_search=request.allow_web_search,
                 feeling=request.feeling,
                 image=request.image,
-                privacy_mode=request.privacy_mode
+                privacy_mode=request.privacy_mode,
+                custom_base_url=request.custom_base_url
             ):
                 # Try to extract content from chunk if it's JSON
                 try:
@@ -449,37 +621,45 @@ async def create_automation(request: dict):
             request.get('device', 'both')
         )
         return {"success": True}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
-        # --- Plugin Management Endpoints ---
-        @app.get("/plugins", dependencies=[Depends(verify_sync_token)])
-        async def list_plugins():
-            try:
-                plugins = memory.list_plugins()
-                return {"plugins": plugins}
-            except Exception as e:
-                raise HTTPException(status_code=500, detail=str(e))
+@app.delete("/automations/{auto_id}", dependencies=[Depends(verify_sync_token)])
+async def delete_automation_endpoint(auto_id: int):
+    try:
+        memory.delete_automation(auto_id)
+        return {"success": True}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
-        @app.post("/plugins/activate", dependencies=[Depends(verify_sync_token)])
-        async def activate_plugin_endpoint(request: dict):
-            try:
-                name = request.get("name")
-                if not name:
-                    raise HTTPException(status_code=400, detail="Plugin name required")
-                memory.activate_plugin(name)
-                return {"success": True}
-            except Exception as e:
-                raise HTTPException(status_code=500, detail=str(e))
+# --- Plugin Management Endpoints ---
+@app.get("/plugins", dependencies=[Depends(verify_sync_token)])
+async def list_plugins():
+    try:
+        plugins = memory.list_plugins()
+        return {"plugins": plugins}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
-        @app.post("/plugins/deactivate", dependencies=[Depends(verify_sync_token)])
-        async def deactivate_plugin_endpoint(request: dict):
-            try:
-                name = request.get("name")
-                if not name:
-                    raise HTTPException(status_code=400, detail="Plugin name required")
-                memory.deactivate_plugin(name)
-                return {"success": True}
-            except Exception as e:
-                raise HTTPException(status_code=500, detail=str(e))
+@app.post("/plugins/activate", dependencies=[Depends(verify_sync_token)])
+async def activate_plugin_endpoint(request: dict):
+    try:
+        name = request.get("name")
+        if not name:
+            raise HTTPException(status_code=400, detail="Plugin name required")
+        memory.activate_plugin(name)
+        return {"success": True}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/plugins/deactivate", dependencies=[Depends(verify_sync_token)])
+async def deactivate_plugin_endpoint(request: dict):
+    try:
+        name = request.get("name")
+        if not name:
+            raise HTTPException(status_code=400, detail="Plugin name required")
+        memory.deactivate_plugin(name)
+        return {"success": True}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -493,12 +673,13 @@ async def get_iot_connectors():
 
 @app.get("/iot/active", dependencies=[Depends(verify_sync_token)])
 async def get_active_iot_connectors():
-    return {"active": iot_manager.get_active_connectors()}
+    active = iot_manager.get_active_connectors()
+    return {"active": active, "active_connectors": active}
 
 @app.post("/iot/activate", dependencies=[Depends(verify_sync_token)])
 async def activate_iot_connector(request: dict):
     vendor_id = request.get("vendor_id")
-    config_data = request.get("config", {})
+    config_data = request.get("config") or request.get("config_data") or {}
     return iot_manager.activate_connector(vendor_id, config_data)
 
 @app.post("/iot/dispatch", dependencies=[Depends(verify_sync_token)])
@@ -508,6 +689,31 @@ async def dispatch_iot_command(request: dict):
     value = request.get("value")
     result = iot_manager.dispatch_command(device_name, action, value)
     return {"status": "success", "result": result}
+
+# --- Unified Settings Endpoints (Desktop & Mobile Sync) ---
+@app.get("/settings", dependencies=[Depends(verify_sync_token)])
+async def get_unified_settings():
+    raw = memory.get_setting("unified_settings")
+    if raw:
+        try:
+            return {"settings": json.loads(raw)}
+        except Exception:
+            pass
+    return {"settings": {}}
+
+@app.post("/settings", dependencies=[Depends(verify_sync_token)])
+async def save_unified_settings(data: dict):
+    existing_raw = memory.get_setting("unified_settings")
+    merged = {}
+    if existing_raw:
+        try:
+            merged = json.loads(existing_raw)
+        except Exception:
+            merged = {}
+    incoming = data.get("settings") if isinstance(data.get("settings"), dict) else data
+    merged.update(incoming)
+    memory.set_setting("unified_settings", json.dumps(merged))
+    return {"status": "success", "settings": merged}
 
 # --- General Settings Endpoints ---
 @app.get("/settings/workspace", dependencies=[Depends(verify_sync_token)])
@@ -728,11 +934,13 @@ async def process_tts(request: dict):
 
         # Tiered TTS Strategy: Cloud Cloning (ElevenLabs) > Local Cloning (XTTS) > Standard TTS (gTTS)
         voice_path = os.path.join("voices", "user_voice.wav")
-        elevenlabs_key = request.get("elevenKey") or os.getenv("ELEVEN_API_KEY")
+        voice_mode = request.get("voiceMode") or request.get("voice_mode") or memory.get_setting("setting_voiceMode") or "offline"
+        elevenlabs_key = request.get("elevenKey") or request.get("eleven_key") or memory.get_setting("setting_elevenKey") or os.getenv("ELEVEN_API_KEY")
+        google_api_key = request.get("googleKey") or request.get("google_key") or memory.get_setting("setting_googleTtsKey") or os.getenv("GOOGLE_API_KEY")
 
         # 1. Cloud Cloning (Highest Quality, requires key) — skip for Sinhala (no si support in ElevenLabs)
         is_sinhala = "si" in language.lower()
-        if os.path.exists(voice_path) and elevenlabs_key and not is_sinhala:
+        if voice_mode == "cloud" and os.path.exists(voice_path) and elevenlabs_key and not is_sinhala:
             try:
                 print(f"Using ElevenLabs Voice Cloning for: {language}")
                 
@@ -774,7 +982,7 @@ async def process_tts(request: dict):
                 print(f"ElevenLabs failed: {e}. Falling back...")
 
         # 2. Local Voice Cloning (Private, Offline) — skip for Sinhala (XTTS v2 has no si model)
-        if os.path.exists(voice_path) and not is_sinhala:
+        if voice_mode in ("local", "cloud") and os.path.exists(voice_path) and not is_sinhala:
             try:
                 if not hasattr(app, "tts_model"):
                     print("Loading Local Voice Cloning Model (Coqui XTTS v2)...")
@@ -802,9 +1010,18 @@ async def process_tts(request: dict):
             except Exception as e:
                 print(f"Local XTTS failed: {e}. Falling back...")
 
+        # 2b. Ultra-Fast Local Neural TTS (Piper ONNX) — Sub-50ms latency
+        if not is_sinhala and piper_tts.is_available:
+            try:
+                loop = asyncio.get_running_loop()
+                wav_bytes = await loop.run_in_executor(None, piper_tts.synthesize_wav, text)
+                if wav_bytes:
+                    return StreamingResponse(io.BytesIO(wav_bytes), media_type="audio/wav")
+            except Exception as e:
+                print(f"Piper TTS error: {e}. Falling back...")
+
         # 3a. Sinhala: Google Cloud TTS (best quality for si) if GOOGLE_API_KEY is set
         if is_sinhala:
-            google_api_key = os.getenv("GOOGLE_API_KEY")
             if google_api_key:
                 try:
                     import requests as _req

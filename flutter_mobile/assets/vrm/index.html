@@ -79,19 +79,207 @@
         let scene, camera, renderer, currentVrm, clock;
         let isInitialized = false;
 
-        // Bones
-        let headBone = null, neckBone = null, spineBone = null;
+        // Humanoid Bones
+        let headBone = null, neckBone = null, spineBone = null, chestBone = null;
+        let leftShoulder = null, rightShoulder = null;
         let leftUpperArm = null, rightUpperArm = null;
         let leftLowerArm = null, rightLowerArm = null;
+        let leftHand = null, rightHand = null;
 
-        // Animation states
+        // Realistic Finger Rig
+        let fingerBones = {
+            left: { thumb: [], index: [], middle: [], ring: [], little: [] },
+            right: { thumb: [], index: [], middle: [], ring: [], little: [] }
+        };
+
+        function initFingerBones(vrm) {
+            fingerBones = {
+                left: { thumb: [], index: [], middle: [], ring: [], little: [] },
+                right: { thumb: [], index: [], middle: [], ring: [], little: [] }
+            };
+            if (!vrm?.humanoid) return;
+
+            const sides = ['left', 'right'];
+            const fingers = [
+                { name: 'Thumb', joints: ['Metacarpal', 'Proximal', 'Distal'] },
+                { name: 'Index', joints: ['Proximal', 'Intermediate', 'Distal'] },
+                { name: 'Middle', joints: ['Proximal', 'Intermediate', 'Distal'] },
+                { name: 'Ring', joints: ['Proximal', 'Intermediate', 'Distal'] },
+                { name: 'Little', joints: ['Proximal', 'Intermediate', 'Distal'] }
+            ];
+
+            sides.forEach(side => {
+                fingers.forEach(f => {
+                    const key = f.name.toLowerCase();
+                    f.joints.forEach(j => {
+                        const boneName = `${side}${f.name}${j}`;
+                        const node = vrm.humanoid.getNormalizedBoneNode(boneName);
+                        if (node) {
+                            fingerBones[side][key].push(node);
+                        }
+                    });
+                });
+            });
+        }
+
+        // ══════════════════════════════════════════════════════════════════════
+        // Anatomically Calibrated Conversational Hand & Finger Poses
+        // ══════════════════════════════════════════════════════════════════════
+        const HAND_POSES = {
+            // Natural resting cascade with progressive flexion from index to pinky
+            relaxed_natural: {
+                thumb:  { curl: 0.16, splay: 0.12, opp: 0.08 },
+                index:  { curl: 0.22, splay: 0.04, opp: 0.02 },
+                middle: { curl: 0.32, splay: 0.00, opp: 0.00 },
+                ring:   { curl: 0.44, splay: -0.04, opp: -0.02 },
+                little: { curl: 0.52, splay: -0.08, opp: -0.05 }
+            },
+            // Attentive listening - soft relaxed palms receptive to speaker
+            listening_receptive: {
+                thumb:  { curl: 0.12, splay: 0.16, opp: 0.05 },
+                index:  { curl: 0.18, splay: 0.05, opp: 0.02 },
+                middle: { curl: 0.24, splay: 0.01, opp: 0.00 },
+                ring:   { curl: 0.30, splay: -0.03, opp: -0.02 },
+                little: { curl: 0.36, splay: -0.07, opp: -0.04 }
+            },
+            // Conversational open palm presenting/explaining ("offering" idea)
+            explain_open_palm: {
+                thumb:  { curl: 0.10, splay: 0.25, opp: 0.06 },
+                index:  { curl: 0.14, splay: 0.08, opp: 0.03 },
+                middle: { curl: 0.18, splay: 0.02, opp: 0.01 },
+                ring:   { curl: 0.24, splay: -0.04, opp: -0.02 },
+                little: { curl: 0.28, splay: -0.09, opp: -0.04 }
+            },
+            // Nuanced cupped hand (holding/shaping an idea)
+            explain_cup: {
+                thumb:  { curl: 0.26, splay: 0.15, opp: 0.20 },
+                index:  { curl: 0.32, splay: 0.04, opp: 0.08 },
+                middle: { curl: 0.38, splay: 0.01, opp: 0.06 },
+                ring:   { curl: 0.45, splay: -0.03, opp: 0.03 },
+                little: { curl: 0.49, splay: -0.06, opp: 0.00 }
+            },
+            // Precision pinch (explaining specific detail or nuanced distinction)
+            precision_pinch: {
+                thumb:  { curl: 0.42, splay: 0.18, opp: 0.32 },
+                index:  { curl: 0.36, splay: 0.02, opp: 0.14 },
+                middle: { curl: 0.62, splay: -0.02, opp: 0.02 },
+                ring:   { curl: 0.76, splay: -0.05, opp: -0.02 },
+                little: { curl: 0.84, splay: -0.08, opp: -0.05 }
+            },
+            // Gentle deictic / pointing (conversational emphasis without aggressiveness)
+            pointing_soft: {
+                thumb:  { curl: 0.30, splay: 0.14, opp: 0.16 },
+                index:  { curl: 0.06, splay: 0.04, opp: 0.02 },
+                middle: { curl: 0.72, splay: -0.02, opp: 0.00 },
+                ring:   { curl: 0.82, splay: -0.05, opp: -0.02 },
+                little: { curl: 0.88, splay: -0.08, opp: -0.05 }
+            },
+            // Contemplative hand near chin/jawline
+            thinking_chin: {
+                thumb:  { curl: 0.22, splay: 0.16, opp: 0.24 },
+                index:  { curl: 0.08, splay: 0.03, opp: 0.02 },
+                middle: { curl: 0.72, splay: -0.02, opp: 0.00 },
+                ring:   { curl: 0.84, splay: -0.05, opp: -0.03 },
+                little: { curl: 0.90, splay: -0.08, opp: -0.05 }
+            },
+            // Heart empathy pose (hand near upper chest/heart expressing sincerity)
+            heart_empathy: {
+                thumb:  { curl: 0.18, splay: 0.16, opp: 0.12 },
+                index:  { curl: 0.24, splay: 0.05, opp: 0.04 },
+                middle: { curl: 0.28, splay: 0.01, opp: 0.02 },
+                ring:   { curl: 0.34, splay: -0.03, opp: 0.00 },
+                little: { curl: 0.40, splay: -0.07, opp: -0.02 }
+            },
+            // Confident steepling / intellectual balance
+            steeple_balance: {
+                thumb:  { curl: 0.14, splay: 0.20, opp: 0.16 },
+                index:  { curl: 0.16, splay: 0.06, opp: 0.05 },
+                middle: { curl: 0.22, splay: 0.02, opp: 0.03 },
+                ring:   { curl: 0.28, splay: -0.03, opp: 0.01 },
+                little: { curl: 0.35, splay: -0.07, opp: -0.02 }
+            }
+        };
+
+        function applyFingerPose(side, fingerName, poseConfig, microTremor = 0, lerpSpeed = 0.09) {
+            const bones = fingerBones[side]?.[fingerName];
+            if (!bones || bones.length === 0) return;
+
+            const isLeft = (side === 'left');
+            const isThumb = (fingerName === 'thumb');
+            const { curl = 0.3, splay = 0, opp = 0 } = poseConfig;
+
+            bones.forEach((bone, idx) => {
+                let targetZ = 0;
+                let targetY = 0;
+                let targetX = 0;
+
+                if (isThumb) {
+                    // In VRM normalized space, the thumb extends at ~45 deg between +-X and +Z.
+                    // Flexing across the palm uses +Y/-Z on left and -Y/+Z on right; X rotation (YZ plane) has identical sign on both sides.
+                    if (idx === 0) {
+                        targetY = (isLeft ? 1 : -1) * (curl * 0.35 + opp * 0.45 - splay * 0.55 + microTremor * 0.03);
+                        targetZ = (isLeft ? -1 : 1) * (curl * 0.35 + opp * 0.55);
+                        targetX = -(opp * 0.30);
+                    } else if (idx === 1) {
+                        targetY = (isLeft ? 1 : -1) * (curl * 0.65 + opp * 0.25 + microTremor * 0.04);
+                        targetZ = (isLeft ? -1 : 1) * (curl * 0.45 + microTremor * 0.04);
+                        targetX = -(opp * 0.15);
+                    } else {
+                        targetY = (isLeft ? 1 : -1) * (curl * 0.72 + microTremor * 0.04);
+                        targetZ = (isLeft ? -1 : 1) * (curl * 0.42 + microTremor * 0.04);
+                    }
+                } else {
+                    const jointCurlWeight = idx === 0 ? 0.72 : (idx === 1 ? 1.15 : 0.78);
+                    targetZ = (isLeft ? -1 : 1) * (curl * jointCurlWeight + microTremor * (0.03 * (idx + 1)));
+
+                    if (idx === 0) {
+                        targetY = (isLeft ? -1 : 1) * splay;
+                        targetX = -opp * 0.45;
+                    } else if (idx === 1) {
+                        targetX = -opp * 0.20;
+                    }
+                }
+
+                bone.rotation.z = THREE.MathUtils.lerp(bone.rotation.z, targetZ, lerpSpeed);
+                bone.rotation.y = THREE.MathUtils.lerp(bone.rotation.y, targetY, lerpSpeed);
+                bone.rotation.x = THREE.MathUtils.lerp(bone.rotation.x, targetX, lerpSpeed);
+            });
+        }
+
+        function applyHandPose(side, poseName, elapsedTime = 0, lerpSpeed = 0.09) {
+            const pose = HAND_POSES[poseName] || HAND_POSES.relaxed_natural;
+            const fingerKeys = ['thumb', 'index', 'middle', 'ring', 'little'];
+            
+            fingerKeys.forEach((key, fIdx) => {
+                // Organic multi-frequency micro-kinesics per finger
+                const freq = 1.9 + fIdx * 0.38;
+                const phase = fIdx * 0.85 + (side === 'left' ? 0 : Math.PI * 0.45);
+                const micro = Math.sin(elapsedTime * freq + phase) * 0.04;
+                applyFingerPose(side, key, pose[key] || HAND_POSES.relaxed_natural[key], micro, lerpSpeed);
+            });
+        }
+
+        // ══════════════════════════════════════════════════════════════════════
+        // Conversational Co-Speech Gesture Generator State
+        // ══════════════════════════════════════════════════════════════════════
         let isSpeaking = false;
+        let isThinking = false;
+        let isListening = false;
         let lipSyncVolume = 0;
         let currentEmotion = 'neutral';
-        let currentFeeling = 'professional'; // professional, energetic, lethargic, cute
+        let currentFeeling = 'professional'; // professional, energetic, lethargic, romantic
+        let manualGesture = null;
+        let manualGestureTimer = 0;
         let touchTarget = { x: 0, y: 0 };
         let blinkTimer = 0, nextBlink = 3.0, isBlinking = false, blinkProgress = 0;
         let speechMouthTimer = 0;
+
+        // Co-Speech Phrase Cadence Variables
+        let speechPhraseTimer = 0;
+        let speechPhraseDuration = 3.2;
+        let speechGestureIndex = 0;
+        let dominantHandSide = 'right'; // 'right' or 'left' (alternates naturally)
+        let strokeEmphasis = 0; // Impulse driven by volume spikes
 
         function notifyFlutter(type, payload = {}) {
             try {
@@ -112,9 +300,8 @@
             const height = window.innerHeight || 300;
 
             camera = new THREE.PerspectiveCamera(30.0, width / height, 0.1, 20.0);
-            // Default upper-body framing
-            camera.position.set(0.0, 1.35, 0.72);
-            camera.lookAt(0.0, 1.28, 0.0);
+            camera.position.set(0.0, 1.28, 0.92);
+            camera.lookAt(0.0, 1.22, 0.0);
 
             // Lighting tailored for Anime / MToon shading
             const ambientLight = new THREE.AmbientLight(0xffffff, 1.4);
@@ -212,16 +399,17 @@
                     headBone = vrm.humanoid?.getNormalizedBoneNode('head');
                     neckBone = vrm.humanoid?.getNormalizedBoneNode('neck');
                     spineBone = vrm.humanoid?.getNormalizedBoneNode('spine');
+                    chestBone = vrm.humanoid?.getNormalizedBoneNode('chest');
+                    leftShoulder = vrm.humanoid?.getNormalizedBoneNode('leftShoulder');
+                    rightShoulder = vrm.humanoid?.getNormalizedBoneNode('rightShoulder');
                     leftUpperArm = vrm.humanoid?.getNormalizedBoneNode('leftUpperArm');
                     rightUpperArm = vrm.humanoid?.getNormalizedBoneNode('rightUpperArm');
                     leftLowerArm = vrm.humanoid?.getNormalizedBoneNode('leftLowerArm');
                     rightLowerArm = vrm.humanoid?.getNormalizedBoneNode('rightLowerArm');
+                    leftHand = vrm.humanoid?.getNormalizedBoneNode('leftHand');
+                    rightHand = vrm.humanoid?.getNormalizedBoneNode('rightHand');
 
-                    // Natural resting arm pose
-                    if (leftUpperArm) leftUpperArm.rotation.z = 1.15;
-                    if (rightUpperArm) rightUpperArm.rotation.z = -1.15;
-                    if (leftLowerArm) leftLowerArm.rotation.y = -0.25;
-                    if (rightLowerArm) rightLowerArm.rotation.y = 0.25;
+                    initFingerBones(vrm);
 
                     if (loaderOverlay) {
                         loaderOverlay.classList.add('hidden');
@@ -243,28 +431,358 @@
             );
         }
 
+        // Biomechanically calibrated right-side arm configurations (automatically mirrored for left side via sagittal reflection: x -> x, y -> -y, z -> -z)
+        const CONVERSATIONAL_READY_ARM = {
+            upperX: -0.14, upperY: 0.36, upperZ: 1.13,
+            lowerX: -0.18, lowerY: 1.38, lowerZ: -0.16,
+            handX: -0.22, handY: 0.10, handZ: -0.09
+        };
+
+        const CONVERSATIONAL_GESTURE_PATTERNS = [
+            {
+                name: 'explain_open',
+                leadPose: 'explain_open_palm',
+                anchorPose: 'explain_cup',
+                leadArm:   { upperX: -0.16, upperY: 0.42, upperZ: 1.06, lowerX: -0.30, lowerY: 1.62, lowerZ: -0.22, handX: -0.30, handY: 0.14, handZ: -0.12 },
+                anchorArm: { upperX: -0.12, upperY: 0.34, upperZ: 1.14, lowerX: -0.18, lowerY: 1.32, lowerZ: -0.14, handX: -0.20, handY: 0.10, handZ: -0.08 }
+            },
+            {
+                name: 'precision_detail',
+                leadPose: 'precision_pinch',
+                anchorPose: 'explain_open_palm',
+                leadArm:   { upperX: -0.14, upperY: 0.58, upperZ: 1.04, lowerX: -0.12, lowerY: 1.92, lowerZ: -0.22, handX: -0.22, handY: 0.08, handZ: -0.12 },
+                anchorArm: { upperX: -0.14, upperY: 0.36, upperZ: 1.12, lowerX: -0.20, lowerY: 1.40, lowerZ: -0.16, handX: -0.22, handY: 0.10, handZ: -0.09 }
+            },
+            {
+                name: 'point_accent',
+                leadPose: 'pointing_soft',
+                anchorPose: 'listening_receptive',
+                leadArm:   { upperX: -0.16, upperY: 0.52, upperZ: 1.06, lowerX: -0.10, lowerY: 1.84, lowerZ: -0.20, handX: -0.18, handY: 0.08, handZ: -0.10 },
+                anchorArm: { upperX: -0.10, upperY: 0.30, upperZ: 1.16, lowerX: -0.14, lowerY: 1.18, lowerZ: -0.12, handX: -0.16, handY: 0.08, handZ: -0.06 }
+            },
+            {
+                name: 'two_hand_balanced',
+                leadPose: 'explain_open_palm',
+                anchorPose: 'explain_open_palm',
+                leadArm:   { upperX: -0.16, upperY: 0.44, upperZ: 1.08, lowerX: -0.26, lowerY: 1.60, lowerZ: -0.20, handX: -0.28, handY: 0.14, handZ: -0.11 },
+                anchorArm: { upperX: -0.16, upperY: 0.44, upperZ: 1.08, lowerX: -0.26, lowerY: 1.60, lowerZ: -0.20, handX: -0.28, handY: 0.14, handZ: -0.11 }
+            },
+            {
+                name: 'heart_gratitude',
+                leadPose: 'heart_empathy',
+                anchorPose: 'explain_open_palm',
+                leadArm:   { upperX:  0.10, upperY: 0.84, upperZ: 0.92, lowerX:  0.00, lowerY: 2.16, lowerZ: -0.18, handX: -0.24, handY: 0.06, handZ:  0.10 },
+                anchorArm: { upperX: -0.14, upperY: 0.36, upperZ: 1.12, lowerX: -0.20, lowerY: 1.38, lowerZ: -0.15, handX: -0.20, handY: 0.10, handZ: -0.08 }
+            },
+            {
+                name: 'steeple_thoughtful',
+                leadPose: 'steeple_balance',
+                anchorPose: 'steeple_balance',
+                leadArm:   { upperX: -0.12, upperY: 0.44, upperZ: 1.14, lowerX:  0.00, lowerY: 1.86, lowerZ:  0.00, handX:  0.04, handY: 0.18, handZ: -0.16 },
+                anchorArm: { upperX: -0.12, upperY: 0.44, upperZ: 1.14, lowerX:  0.00, lowerY: 1.86, lowerZ:  0.00, handX:  0.04, handY: 0.18, handZ: -0.16 }
+            }
+        ];
+
+        function blendArmConfig(baseCfg, targetCfg, weight) {
+            const w = Math.max(0, Math.min(1.15, weight));
+            return {
+                upperX: THREE.MathUtils.lerp(baseCfg.upperX, targetCfg.upperX, w),
+                upperY: THREE.MathUtils.lerp(baseCfg.upperY, targetCfg.upperY, w),
+                upperZ: THREE.MathUtils.lerp(baseCfg.upperZ, targetCfg.upperZ, w),
+                lowerX: THREE.MathUtils.lerp(baseCfg.lowerX, targetCfg.lowerX, w),
+                lowerY: THREE.MathUtils.lerp(baseCfg.lowerY, targetCfg.lowerY, w),
+                lowerZ: THREE.MathUtils.lerp(baseCfg.lowerZ, targetCfg.lowerZ, w),
+                handX:  THREE.MathUtils.lerp(baseCfg.handX,  targetCfg.handX,  w),
+                handY:  THREE.MathUtils.lerp(baseCfg.handY,  targetCfg.handY,  w),
+                handZ:  THREE.MathUtils.lerp(baseCfg.handZ,  targetCfg.handZ,  w)
+            };
+        }
+
         function animate() {
             requestAnimationFrame(animate);
             if (!renderer || !scene || !camera) return;
 
-            const delta = clock.getDelta();
+            const delta = Math.min(clock.getDelta(), 0.1);
             const elapsedTime = clock.getElapsedTime();
 
             if (currentVrm) {
-                // 1. Natural Breathing Motion
-                const breathSpeed = isSpeaking ? 3.2 : (currentFeeling === 'energetic' ? 3.0 : 2.0);
-                const breathAmp = currentFeeling === 'energetic' ? 0.025 : 0.015;
+                // 1. Natural Breathing & Posture Attitude
+                const breathSpeed = isSpeaking ? 3.2 : (currentFeeling === 'energetic' ? 3.0 : (currentFeeling === 'lethargic' ? 1.4 : 2.1));
+                const breathAmp = currentFeeling === 'energetic' ? 0.024 : (currentFeeling === 'lethargic' ? 0.008 : 0.014);
                 const breath = Math.sin(elapsedTime * breathSpeed) * breathAmp;
 
-                if (spineBone) {
-                    spineBone.rotation.x = breath * 0.4;
-                    spineBone.position.y = breath * 0.08;
+                let targetSpineX = breath;
+                let targetSpineY = 0;
+                let targetSpineZ = 0;
+                let targetChestX = breath * 0.6;
+
+                let targetLeftShoulderZ = 0;
+                let targetRightShoulderZ = 0;
+
+                // Base Natural Resting Arm Posture (Canonical Right-Side Mirroring: Left flips Y and Z signs)
+                const armSway = Math.sin(elapsedTime * 1.6) * 0.018;
+                let rightArm = {
+                    upperX: -0.06 - (breath * 0.4),
+                    upperY:  0.18,
+                    upperZ:  1.24 - armSway,
+                    lowerX:  0.05,
+                    lowerY:  0.36 + Math.max(0, breath * 1.2),
+                    lowerZ: -0.06,
+                    handX:  -0.06,
+                    handY:   0.05,
+                    handZ:  -0.04
+                };
+                let leftArm = { ...rightArm };
+
+                let leftHandPose = 'relaxed_natural';
+                let rightHandPose = 'relaxed_natural';
+                let lerpArmSpeed = 0.09;
+
+                // ── Conversational Kinesics & Co-Speech Cadence ──
+                if (manualGesture) {
+                    manualGestureTimer -= delta;
+                    if (manualGestureTimer <= 0) manualGesture = null;
                 }
 
-                // 2. Head Gaze & Touch Tracking
+                if (manualGesture === 'wave') {
+                    const waveOsc = Math.sin(elapsedTime * 7.2) * 0.16;
+                    targetSpineZ = -0.02;
+                    targetRightShoulderZ = 0.05;
+                    rightArm = {
+                        upperX: -0.42,
+                        upperY:  0.15,
+                        upperZ:  0.82,
+                        lowerX:  0.45,
+                        lowerY:  1.95 + waveOsc * 0.25,
+                        lowerZ: -0.55 + waveOsc * 0.45,
+                        handX:   0.35,
+                        handY:   waveOsc * 0.35,
+                        handZ:  -0.10 + waveOsc * 0.85
+                    };
+                    rightHandPose = 'explain_open_palm';
+                    leftHandPose = 'relaxed_natural';
+                    lerpArmSpeed = 0.14;
+                } else if (manualGesture === 'heart') {
+                    rightArm = { ...CONVERSATIONAL_GESTURE_PATTERNS[4].leadArm };
+                    leftArm  = { ...CONVERSATIONAL_GESTURE_PATTERNS[4].anchorArm };
+                    rightHandPose = 'heart_empathy';
+                    leftHandPose  = 'explain_open_palm';
+                    lerpArmSpeed = 0.11;
+                } else if (manualGesture === 'thinking' || isThinking) {
+                    // Contemplative Thinking: dominant hand softly brought to jawline / chin in front of face
+                    const thinkMicro = Math.sin(elapsedTime * 1.8) * 0.02;
+                    targetSpineX = 0.02;
+                    targetSpineY = 0.03;
+                    targetRightShoulderZ = 0.04;
+
+                    rightArm = {
+                        upperX: -0.32,
+                        upperY:  0.64,
+                        upperZ:  1.16,
+                        lowerX:  0.00,
+                        lowerY:  2.22 + thinkMicro,
+                        lowerZ: -0.16,
+                        handX:  -0.18,
+                        handY:   0.06 + thinkMicro * 0.8,
+                        handZ:  -0.12
+                    };
+                    leftArm = {
+                        upperX: -0.12,
+                        upperY:  0.34,
+                        upperZ:  1.15,
+                        lowerX: -0.16,
+                        lowerY:  1.28,
+                        lowerZ: -0.14,
+                        handX:  -0.18,
+                        handY:   0.08,
+                        handZ:  -0.08
+                    };
+
+                    rightHandPose = 'thinking_chin';
+                    leftHandPose = 'relaxed_natural';
+                } else if (isListening) {
+                    // Receptive Listening Posture: gentle attentive forward lean, forearms raised warmly in front of torso
+                    const listenPulse = Math.sin(elapsedTime * 2.0) * 0.02;
+                    targetSpineX = 0.03 + (breath * 0.5);
+                    targetChestX = 0.02;
+
+                    const listenArm = {
+                        upperX: -0.18,
+                        upperY:  0.38,
+                        upperZ:  1.12,
+                        lowerX: -0.22,
+                        lowerY:  1.48 + listenPulse,
+                        lowerZ: -0.18,
+                        handX:  -0.25,
+                        handY:   0.12,
+                        handZ:  -0.10
+                    };
+                    rightArm = { ...listenArm };
+                    leftArm  = { ...listenArm };
+
+                    leftHandPose = 'listening_receptive';
+                    rightHandPose = 'listening_receptive';
+                } else if (isSpeaking) {
+                    // ── Dynamic Co-Speech Phrase Orchestrator ──
+                    speechPhraseTimer += delta;
+                    if (speechPhraseTimer >= speechPhraseDuration) {
+                        speechPhraseTimer = 0;
+                        speechPhraseDuration = 2.6 + Math.random() * 1.8;
+                        speechGestureIndex = (speechGestureIndex + 1 + Math.floor(Math.random() * (CONVERSATIONAL_GESTURE_PATTERNS.length - 1))) % CONVERSATIONAL_GESTURE_PATTERNS.length;
+                        
+                        if (Math.random() > 0.55) {
+                            dominantHandSide = dominantHandSide === 'right' ? 'left' : 'right';
+                        }
+                    }
+
+                    // Stroke Beat Impulse from speech loudness (lipSyncVolume)
+                    strokeEmphasis = THREE.MathUtils.lerp(strokeEmphasis, lipSyncVolume * 1.2, 0.18);
+
+                    const pattern = CONVERSATIONAL_GESTURE_PATTERNS[speechGestureIndex];
+                    const progress = speechPhraseTimer / speechPhraseDuration;
+
+                    // Smooth Prep -> Stroke Hold -> Retract envelope
+                    let strokePhase;
+                    if (progress < 0.25) {
+                        strokePhase = Math.sin((progress / 0.25) * (Math.PI * 0.5));
+                    } else if (progress < 0.75) {
+                        const holdProgress = (progress - 0.25) / 0.50;
+                        strokePhase = 1.0 + Math.sin(holdProgress * Math.PI * 2.0) * 0.05;
+                    } else {
+                        const retractProgress = (progress - 0.75) / 0.25;
+                        strokePhase = 0.35 + Math.cos(retractProgress * (Math.PI * 0.5)) * 0.65;
+                    }
+
+                    // Conversational syllable beat micro-motion
+                    const beat = (Math.sin(elapsedTime * 4.4) * 0.055 + strokeEmphasis * 0.08) * strokePhase;
+                    const breathSway = Math.sin(elapsedTime * 2.2) * 0.02;
+
+                    targetSpineX = breath + (beat * 0.18);
+                    targetSpineY = (dominantHandSide === 'right' ? 0.025 : -0.025) * strokePhase;
+
+                    const activeLead = blendArmConfig(CONVERSATIONAL_READY_ARM, pattern.leadArm, strokePhase);
+                    const activeAnchor = blendArmConfig(CONVERSATIONAL_READY_ARM, pattern.anchorArm, strokePhase * 0.85);
+
+                    activeLead.upperX -= Math.abs(beat) * 0.35;
+                    activeLead.upperZ -= Math.abs(beat) * 0.25 + (currentFeeling === 'energetic' ? 0.06 : 0);
+                    activeLead.lowerY += beat * 1.1 + breathSway;
+                    activeLead.handX  -= beat * 0.5;
+                    activeLead.handY  += beat * 0.45;
+
+                    activeAnchor.lowerY += beat * 0.35 + breathSway * 0.5;
+                    activeAnchor.handY  += beat * 0.20;
+
+                    if (dominantHandSide === 'right') {
+                        targetRightShoulderZ = 0.035 * strokePhase;
+                        rightArm = activeLead;
+                        leftArm  = activeAnchor;
+                        rightHandPose = pattern.leadPose;
+                        leftHandPose  = pattern.anchorPose;
+                    } else {
+                        targetLeftShoulderZ = -0.035 * strokePhase;
+                        leftArm  = activeLead;
+                        rightArm = activeAnchor;
+                        leftHandPose  = pattern.leadPose;
+                        rightHandPose = pattern.anchorPose;
+                    }
+
+                    lerpArmSpeed = 0.105 + strokeEmphasis * 0.04;
+                }
+
+                // ── Feeling / Persona Modulation ──
+                if (currentFeeling === 'energetic') {
+                    const energyBounce = Math.sin(elapsedTime * 3.8) * 0.022;
+                    targetSpineX += energyBounce;
+                    rightArm.upperZ -= 0.06;
+                    leftArm.upperZ  -= 0.06;
+                } else if (currentFeeling === 'romantic') {
+                    const swaySoft = Math.sin(elapsedTime * 1.4) * 0.025;
+                    targetSpineZ = swaySoft * 0.4;
+                    rightArm.lowerY += 0.12;
+                    leftArm.lowerY  += 0.12;
+                } else if (currentFeeling === 'lethargic') {
+                    targetSpineX = 0.06 + (breath * 0.5);
+                    rightArm.upperZ = Math.min(1.30, rightArm.upperZ + 0.06);
+                    leftArm.upperZ  = Math.min(1.30, leftArm.upperZ + 0.06);
+                }
+
+                // Exact Sagittal Mirroring: Left = (rx, -ry, -rz), Right = (rx, ry, rz)
+                const targetRightUpperArmX =  rightArm.upperX;
+                const targetRightUpperArmY =  rightArm.upperY;
+                const targetRightUpperArmZ =  rightArm.upperZ;
+                const targetRightLowerArmX =  rightArm.lowerX;
+                const targetRightLowerArmY =  rightArm.lowerY;
+                const targetRightLowerArmZ =  rightArm.lowerZ;
+                const targetRightHandX     =  rightArm.handX;
+                const targetRightHandY     =  rightArm.handY;
+                const targetRightHandZ     =  rightArm.handZ;
+
+                const targetLeftUpperArmX  =  leftArm.upperX;
+                const targetLeftUpperArmY  = -leftArm.upperY;
+                const targetLeftUpperArmZ  = -leftArm.upperZ;
+                const targetLeftLowerArmX  =  leftArm.lowerX;
+                const targetLeftLowerArmY  = -leftArm.lowerY;
+                const targetLeftLowerArmZ  = -leftArm.lowerZ;
+                const targetLeftHandX      =  leftArm.handX;
+                const targetLeftHandY      = -leftArm.handY;
+                const targetLeftHandZ      = -leftArm.handZ;
+
+                // Smoothly Lerp Bone Transforms
+                if (spineBone) {
+                    spineBone.rotation.x = THREE.MathUtils.lerp(spineBone.rotation.x, targetSpineX, lerpArmSpeed);
+                    spineBone.rotation.y = THREE.MathUtils.lerp(spineBone.rotation.y, targetSpineY, lerpArmSpeed);
+                    spineBone.rotation.z = THREE.MathUtils.lerp(spineBone.rotation.z, targetSpineZ, lerpArmSpeed);
+                }
+                if (chestBone) {
+                    chestBone.rotation.x = THREE.MathUtils.lerp(chestBone.rotation.x, targetChestX, lerpArmSpeed);
+                }
+                if (leftShoulder) {
+                    leftShoulder.rotation.z = THREE.MathUtils.lerp(leftShoulder.rotation.z, targetLeftShoulderZ, lerpArmSpeed);
+                }
+                if (rightShoulder) {
+                    rightShoulder.rotation.z = THREE.MathUtils.lerp(rightShoulder.rotation.z, targetRightShoulderZ, lerpArmSpeed);
+                }
+                if (leftUpperArm) {
+                    leftUpperArm.rotation.z = THREE.MathUtils.lerp(leftUpperArm.rotation.z, targetLeftUpperArmZ, lerpArmSpeed);
+                    leftUpperArm.rotation.x = THREE.MathUtils.lerp(leftUpperArm.rotation.x, targetLeftUpperArmX, lerpArmSpeed);
+                    leftUpperArm.rotation.y = THREE.MathUtils.lerp(leftUpperArm.rotation.y, targetLeftUpperArmY, lerpArmSpeed);
+                }
+                if (rightUpperArm) {
+                    rightUpperArm.rotation.z = THREE.MathUtils.lerp(rightUpperArm.rotation.z, targetRightUpperArmZ, lerpArmSpeed);
+                    rightUpperArm.rotation.x = THREE.MathUtils.lerp(rightUpperArm.rotation.x, targetRightUpperArmX, lerpArmSpeed);
+                    rightUpperArm.rotation.y = THREE.MathUtils.lerp(rightUpperArm.rotation.y, targetRightUpperArmY, lerpArmSpeed);
+                }
+                if (leftLowerArm) {
+                    leftLowerArm.rotation.z = THREE.MathUtils.lerp(leftLowerArm.rotation.z, targetLeftLowerArmZ, lerpArmSpeed);
+                    leftLowerArm.rotation.x = THREE.MathUtils.lerp(leftLowerArm.rotation.x, targetLeftLowerArmX, lerpArmSpeed);
+                    leftLowerArm.rotation.y = THREE.MathUtils.lerp(leftLowerArm.rotation.y, targetLeftLowerArmY, lerpArmSpeed);
+                }
+                if (rightLowerArm) {
+                    rightLowerArm.rotation.z = THREE.MathUtils.lerp(rightLowerArm.rotation.z, targetRightLowerArmZ, lerpArmSpeed);
+                    rightLowerArm.rotation.x = THREE.MathUtils.lerp(rightLowerArm.rotation.x, targetRightLowerArmX, lerpArmSpeed);
+                    rightLowerArm.rotation.y = THREE.MathUtils.lerp(rightLowerArm.rotation.y, targetRightLowerArmY, lerpArmSpeed);
+                }
+                if (leftHand) {
+                    leftHand.rotation.z = THREE.MathUtils.lerp(leftHand.rotation.z, targetLeftHandZ, lerpArmSpeed);
+                    leftHand.rotation.x = THREE.MathUtils.lerp(leftHand.rotation.x, targetLeftHandX, lerpArmSpeed);
+                    leftHand.rotation.y = THREE.MathUtils.lerp(leftHand.rotation.y, targetLeftHandY, lerpArmSpeed);
+                }
+                if (rightHand) {
+                    rightHand.rotation.z = THREE.MathUtils.lerp(rightHand.rotation.z, targetRightHandZ, lerpArmSpeed);
+                    rightHand.rotation.x = THREE.MathUtils.lerp(rightHand.rotation.x, targetRightHandX, lerpArmSpeed);
+                    rightHand.rotation.y = THREE.MathUtils.lerp(rightHand.rotation.y, targetRightHandY, lerpArmSpeed);
+                }
+
+                // Apply Articulated Finger Posing with Biological Micro-Motion
+                applyHandPose('left', leftHandPose, elapsedTime, lerpArmSpeed);
+                applyHandPose('right', rightHandPose, elapsedTime, lerpArmSpeed);
+
+                // 2. Head Gaze & Gaze Micro-Saccades
                 if (headBone && neckBone) {
-                    const targetYaw = -touchTarget.x * 0.45;
-                    const targetPitch = touchTarget.y * 0.35 + (breath * 0.2);
+                    const gazeSaccade = (isSpeaking || isListening) ? Math.sin(elapsedTime * 0.8) * 0.03 : 0;
+                    const nodOffset = (manualGesture === 'nod') ? Math.sin(elapsedTime * 8.0) * 0.12 : 0;
+                    const targetYaw = -touchTarget.x * 0.42 + gazeSaccade;
+                    const targetPitch = touchTarget.y * 0.32 + (breath * 0.2) + nodOffset;
 
                     headBone.rotation.y = THREE.MathUtils.lerp(headBone.rotation.y, targetYaw * 0.7, 0.08);
                     headBone.rotation.x = THREE.MathUtils.lerp(headBone.rotation.x, targetPitch * 0.6, 0.08);
@@ -277,10 +795,10 @@
                     isBlinking = true;
                     blinkProgress = 0;
                     blinkTimer = 0;
-                    nextBlink = 2.5 + Math.random() * 4.0;
+                    nextBlink = 2.4 + Math.random() * 3.8;
                 }
                 if (isBlinking) {
-                    blinkProgress += delta * 9.0;
+                    blinkProgress += delta * 10.0;
                     const blinkWeight = Math.sin(Math.min(blinkProgress, Math.PI));
                     setExpressionValue('blink', blinkWeight);
                     if (blinkProgress >= Math.PI) {
@@ -289,11 +807,11 @@
                     }
                 }
 
-                // 4. Speech Lip-Sync (Procedural & Amplitude-driven)
+                // 4. Speech Lip-Sync (Audio Amplitude & Procedural Visemes)
                 if (isSpeaking) {
-                    speechMouthTimer += delta * 12.0;
-                    const mouthA = Math.max(0, Math.sin(speechMouthTimer) * 0.7 + lipSyncVolume * 0.3);
-                    const mouthI = Math.max(0, Math.cos(speechMouthTimer * 1.3) * 0.4);
+                    speechMouthTimer += delta * 14.0;
+                    const mouthA = Math.max(0, Math.sin(speechMouthTimer) * 0.6 + lipSyncVolume * 0.4);
+                    const mouthI = Math.max(0, Math.cos(speechMouthTimer * 1.25) * 0.35);
                     setExpressionValue('aa', mouthA);
                     setExpressionValue('ih', mouthI);
                 } else {
@@ -346,7 +864,14 @@
                 if (!isSpeaking) {
                     setExpressionValue('aa', 0);
                     setExpressionValue('ih', 0);
+                    speechPhraseTimer = 0;
                 }
+            },
+            setListening: (listening) => {
+                isListening = Boolean(listening);
+            },
+            setThinking: (thinking) => {
+                isThinking = Boolean(thinking);
             },
             setLipSyncVolume: (volume) => {
                 lipSyncVolume = Math.max(0, Math.min(1, parseFloat(volume) || 0));
@@ -356,6 +881,10 @@
             },
             setFeeling: (feeling) => {
                 currentFeeling = feeling;
+            },
+            triggerGesture: (gestureName, duration = 3.0) => {
+                manualGesture = gestureName;
+                manualGestureTimer = duration;
             },
             loadModelUrl: (url) => {
                 loadVRMModel(url);

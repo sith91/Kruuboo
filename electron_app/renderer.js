@@ -176,6 +176,10 @@ document.addEventListener('DOMContentLoaded', () => {
         formatted = formatted.replace(/\[([^\]]+)\]:\s*(https?:\/\/[^\s<]+)/g, '<a href="$2" target="_blank" class="chat-link">$1</a>');
         // 3. Replace [https://...] style
         formatted = formatted.replace(/\[(https?:\/\/[^\]]+)\]/g, '<a href="$1" target="_blank" class="chat-link">$1</a>');
+        // 4. Bold: **text**
+        formatted = formatted.replace(/\*\*([^*]+)\*\*/g, '<strong style="color: #fff;">$1</strong>');
+        // 5. Inline code: `text`
+        formatted = formatted.replace(/`([^`]+)`/g, '<code style="background: rgba(255,255,255,0.08); padding: 2px 5px; border-radius: 4px; font-size: 11px; font-family: monospace;">$1</code>');
         
         // Replace newlines with <br>
         return formatted.replace(/\n/g, '<br>').replace(/(<br>\s*)+<br>/g, '<br><br>').trim();
@@ -335,10 +339,21 @@ document.addEventListener('DOMContentLoaded', () => {
         const settings = JSON.parse(localStorage.getItem('nexus-settings')) || {};
         const selectedModel = settings.model || 'llama-3';
         let provider = 'local';
+        let effectiveModel = selectedModel;
+        let customBaseUrl = settings.customBaseUrl || '';
+
         if (selectedModel === 'gemma-litert') provider = 'local';
+        else if (selectedModel === 'custom') {
+            provider = 'custom';
+            effectiveModel = settings.customModelName || 'default';
+        }
         else if (selectedModel.startsWith('gpt')) provider = 'openai';
         else if (selectedModel.startsWith('claude')) provider = 'anthropic';
         else if (selectedModel.startsWith('deepseek')) provider = 'deepseek';
+        else if (selectedModel.startsWith('kimi') || selectedModel.startsWith('moonshot')) provider = 'kimi';
+        else if (selectedModel.startsWith('groq')) provider = 'groq';
+        else if (selectedModel.startsWith('openrouter')) provider = 'openrouter';
+        else if (selectedModel.startsWith('mistral')) provider = 'mistral';
         else if (selectedModel.startsWith('grok')) provider = 'xai';
         else if (selectedModel.startsWith('gemini')) provider = 'gemini';
 
@@ -383,7 +398,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     chat_id: activeChatId.toString(),
                     assistant_name: settings.name || "Kruuboo",
                     llm_provider: provider,
-                    llm_model: selectedModel,
+                    llm_model: effectiveModel,
+                    custom_base_url: customBaseUrl,
                     api_key: settings.apiKey || "",
                     language: settings.sttLang || settings.lang || "en-US",
                     feeling: settings.feeling || "siri",

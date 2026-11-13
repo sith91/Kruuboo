@@ -9,6 +9,7 @@ def main():
     
     # Locate NVM Node version dynamically to inject into PATH
     env = os.environ.copy()
+    env.pop("ELECTRON_RUN_AS_NODE", None)
     nvm_node_dir = os.path.expanduser("~/.nvm/versions/node")
     if os.path.exists(nvm_node_dir):
         versions = sorted(os.listdir(nvm_node_dir))

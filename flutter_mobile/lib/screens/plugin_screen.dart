@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../services/api_service.dart';
 import '../theme/app_theme.dart';
-import '../widgets/glass_container.dart'; // Assuming GlassContainer exists
 
 class PluginScreen extends StatefulWidget {
   const PluginScreen({Key? key}) : super(key: key);
@@ -25,45 +24,54 @@ class _PluginScreenState extends State<PluginScreen> {
   Future<void> _loadPlugins() async {
     setState(() => _isLoading = true);
     final data = await _api.getPlugins();
-    // Default plugins if backend returns none
     final fallback = [
       {
         'id': 1,
-        'name': 'Gmail',
-        'description': 'Email integration',
-        'icon_url': null,
-        'enabled': false,
+        'name': 'Web Browser Agent',
+        'description': 'Autonomous web browsing and live page extraction',
+        'enabled': true,
       },
       {
         'id': 2,
-        'name': 'Search',
-        'description': 'Web search capability',
-        'icon_url': null,
-        'enabled': false,
+        'name': 'File Manager',
+        'description': 'Local workspace file management & inspection',
+        'enabled': true,
       },
       {
         'id': 3,
-        'name': 'Notes',
-        'description': 'Take notes quickly',
-        'icon_url': null,
+        'name': 'Gmail Plugin',
+        'description': 'Read unread emails and draft responses',
+        'enabled': false,
+      },
+      {
+        'id': 4,
+        'name': 'Google Calendar Plugin',
+        'description': 'Schedule and query calendar events',
         'enabled': false,
       },
     ];
-    final plugins = (data is List && data.isNotEmpty) ? data : fallback;
-    setState(() {
-      _plugins = plugins;
-      _isLoading = false;
-    });
+    final plugins = data.isNotEmpty ? data : fallback;
+    if (mounted) {
+      setState(() {
+        _plugins = plugins;
+        _isLoading = false;
+      });
+    }
   }
 
-
-  void _togglePlugin(int id, bool enabled) async {
-    // Assuming backend endpoint PATCH /plugins/:id with {enabled: bool}
-    try {
-      await _api.togglePlugin(id, !enabled);
+  Future<void> _togglePlugin(String name, bool currentlyEnabled) async {
+    final ok = await _api.togglePluginByName(name, !currentlyEnabled);
+    if (ok) {
       _loadPlugins();
-    } catch (e) {
-      debugPrint('Toggle plugin error: $e');
+    } else if (mounted) {
+      setState(() {
+        for (final p in _plugins) {
+          if (p['name'] == name) {
+            p['enabled'] = !currentlyEnabled;
+            p['active'] = !currentlyEnabled ? 1 : 0;
+          }
+        }
+      });
     }
   }
 
@@ -72,108 +80,99 @@ class _PluginScreenState extends State<PluginScreen> {
     return Scaffold(
       backgroundColor: AppTheme.background,
       appBar: AppBar(
-        title: Text('Plugins', style: GoogleFonts.inter(fontSize: 16)),
-        backgroundColor: Colors.transparent,
+        backgroundColor: AppTheme.background,
         elevation: 0,
+        leading: Navigator.canPop(context)
+            ? IconButton(
+                icon: const Icon(Icons.arrow_back_ios_new, size: 18),
+                onPressed: () => Navigator.pop(context),
+              )
+            : null,
+        title: Text(
+          'PLUGINS',
+          style: GoogleFonts.inter(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 2,
+            color: Colors.white,
+          ),
+        ),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(0.5),
+          child: Container(height: 0.5, color: AppTheme.border),
+        ),
       ),
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator(color: AppTheme.accent))
+          ? const Center(child: CircularProgressIndicator(color: Color(0xFF6B4CFF)))
           : GridView.builder(
               padding: const EdgeInsets.all(16),
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 2,
                 crossAxisSpacing: 12,
                 mainAxisSpacing: 12,
-                childAspectRatio: 0.9,
+                childAspectRatio: 0.95,
               ),
               itemCount: _plugins.length,
               itemBuilder: (context, index) {
                 final p = _plugins[index];
-                return _PluginCard(
-                  id: p['id'],
-                  name: p['name'] ?? 'Unnamed',
-                  description: p['description'] ?? '',
-                  iconUrl: p['icon_url'],
-                  enabled: p['enabled'] ?? false,
-                  onToggle: _togglePlugin,
+                final isEnabled = (p['enabled'] == true) || (p['active'] == 1);
+                final name = (p['name'] ?? 'Unnamed').toString();
+                return Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AppTheme.surface,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: isEnabled ? const Color(0xFF6B4CFF).withOpacity(0.5) : AppTheme.border,
+                      width: 0.8,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(Icons.extension_rounded, size: 32, color: Color(0xFF6B4CFF)),
+                      const SizedBox(height: 10),
+                      Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.inter(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        (p['description'] ?? '').toString(),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.inter(fontSize: 11, color: AppTheme.textDim),
+                      ),
+                      const Spacer(),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            isEnabled ? 'Active' : 'Inactive',
+                            style: GoogleFonts.inter(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: isEnabled ? const Color(0xFF00FF87) : AppTheme.textDim,
+                            ),
+                          ),
+                          Switch(
+                            value: isEnabled,
+                            activeColor: const Color(0xFF6B4CFF),
+                            onChanged: (_) => _togglePlugin(name, isEnabled),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 );
               },
             ),
-    );
-  }
-}
-
-class _PluginCard extends StatelessWidget {
-  final int id;
-  final String name;
-  final String description;
-  final String? iconUrl;
-  final bool enabled;
-  final void Function(int id, bool enabled) onToggle;
-
-  const _PluginCard({
-    Key? key,
-    required this.id,
-    required this.name,
-    required this.description,
-    this.iconUrl,
-    required this.enabled,
-    required this.onToggle,
-  }) : super(key: key);
-
-  @override
-  Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(16),
-      child: Stack(
-        children: [
-          Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [Colors.white.withOpacity(0.15), Colors.white.withOpacity(0.05)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              border: Border.all(color: Colors.white.withOpacity(0.2), width: 1),
-              borderRadius: BorderRadius.circular(16),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: iconUrl != null
-                      ? Image.network(iconUrl!, height: 48, width: 48)
-                      : const Icon(Icons.extension, size: 48, color: Colors.white70),
-                ),
-                const SizedBox(height: 8),
-                Text(name,
-                    style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.white)),
-                const SizedBox(height: 4),
-                Text(description,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.inter(fontSize: 11, color: Colors.white70)),
-                const Spacer(),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(enabled ? 'Enabled' : 'Disabled',
-                        style: GoogleFonts.inter(fontSize: 12, color: enabled ? Colors.greenAccent : Colors.redAccent)),
-                    Switch(
-                      value: enabled,
-                      activeColor: AppTheme.accent,
-                      onChanged: (_) => onToggle(id, enabled),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
