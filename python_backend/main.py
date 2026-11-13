@@ -1,6 +1,7 @@
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Header, Request, Depends, WebSocket, WebSocketDisconnect, BackgroundTasks
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from typing import Literal, Optional, get_args
 from agents.assistant import handle_user_query, stream_user_query, infer_face_embodiment, _gmail_plugin, _calendar_plugin, memory
 from tools.object_detector import detect_objects_locally
 import uvicorn
@@ -106,12 +107,38 @@ class ConnectionManager:
 
 manager = ConnectionManager()
 
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+# ── Embodiment API ────────────────────────────────────────────────────────
+# Lets an external brain (e.g. an MCP host such as Claude Desktop, via
+# mcp_server.py) drive Kruboo's face: speech, expressions, gestures and
+# orb state. Events are broadcast to every connected client (desktop orb
+# and mobile VRM avatar) as {"type": "embodiment", "payload": {...}}.
+
+EmbodimentGesture = Literal["wave", "nod", "heart", "thinking"]
+EmbodimentExpression = Literal["happy", "sad", "angry", "surprised", "relaxed", "neutral"]
+EmbodimentState = Literal["idle", "listening", "thinking", "speaking"]
+
+class EmbodimentEvent(BaseModel):
+    speak: Optional[str] = Field(default=None, max_length=4000)
+    gesture: Optional[EmbodimentGesture] = None
+    expression: Optional[EmbodimentExpression] = None
+    state: Optional[EmbodimentState] = None
+    duration: float = Field(default=2.5, ge=0.2, le=30.0)
+    source: str = Field(default="external", max_length=64)
+
+EMBODIMENT_CAPABILITIES = {
+    "gestures": list(get_args(EmbodimentGesture)),
+    "expressions": list(get_args(EmbodimentExpression)),
+    "states": list(get_args(EmbodimentState)),
+}
+
 @app.websocket("/ws/{token}")
 async def websocket_endpoint(websocket: WebSocket, token: str):
     # Verify token: "localhost" token is ONLY accepted from loopback addresses
     client_host = websocket.client.host if websocket.client else ""
-    is_local_client = client_host in ("127.0.0.1", "localhost", "::1")
-    if not sync_manager.verify_token(token) and not (is_local_client and token == "localhost"):
+    is_loopback = client_host in LOOPBACK_HOSTS
+    if not sync_manager.verify_token(token) and not (token == "localhost" and is_loopback):
         await websocket.close(code=1008)
         return
     
@@ -379,6 +406,19 @@ async def websocket_endpoint(websocket: WebSocket, token: str):
 @app.on_event("startup")
 async def startup_event():
     auto_engine.start()
+    _write_discovery_file()
+
+def _write_discovery_file():
+    """Record the port this backend runs on so local tools (mcp_server.py) can find it."""
+    try:
+        port = int(os.getenv("PORT", backend_port))
+        path = os.path.join(os.path.expanduser("~"), ".kruboo", "backend.json")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            json.dump({"port": port, "pid": os.getpid()}, f)
+    except Exception as e:
+        print(f"Could not write backend discovery file: {e}")
+
 
 @app.on_event("shutdown")
 async def shutdown_event():
@@ -419,12 +459,22 @@ async def litert_download(background_tasks: BackgroundTasks):
 async def verify_sync_token(x_sync_token: str = Header(None), request: Request = Request):
     # Allow localhost without token for the primary app
     client_host = request.client.host
-    if client_host in ("127.0.0.1", "localhost", "::1"):
+    if client_host in LOOPBACK_HOSTS:
         return True
 
     if not x_sync_token or not sync_manager.verify_token(x_sync_token):
         raise HTTPException(status_code=401, detail="Invalid Sync Token. Please link your device using the pairing code.")
     return True
+
+@app.get("/embodiment/capabilities", dependencies=[Depends(verify_sync_token)])
+async def embodiment_capabilities():
+    return {**EMBODIMENT_CAPABILITIES, "connected_clients": len(manager.active_connections)}
+
+@app.post("/embodiment/event", dependencies=[Depends(verify_sync_token)])
+async def embodiment_event(evt: EmbodimentEvent):
+    payload = evt.model_dump(exclude_none=True)
+    await manager.broadcast({"type": "embodiment", "payload": payload})
+    return {"ok": True, "delivered_to": len(manager.active_connections)}
 
 @app.get("/chats", dependencies=[Depends(verify_sync_token)])
 async def list_chat_sessions():
@@ -475,7 +525,7 @@ class QueryResponse(BaseModel):
 
 @app.get("/")
 def read_root():
-    return {"status": "AI Assistant Backend is Running"}
+    return {"status": "AI Assistant Backend is Running", "service": "kruboo"}
 
 @app.get("/auth/gmail")
 async def authenticate_gmail():
@@ -638,38 +688,6 @@ async def process_query_stream(request: QueryRequest):
 
     return StreamingResponse(broadcast_wrapper(), media_type="application/x-ndjson")
     
-@app.get("/embodiment/capabilities")
-async def embodiment_capabilities():
-    return {
-        "status": "online",
-        "connected_screens": len(manager.active_connections),
-        "expressions": ["happy", "sad", "angry", "surprised", "relaxed", "neutral"],
-        "gestures": ["wave", "nod", "heart", "thinking"],
-        "states": ["idle", "listening", "thinking", "speaking"],
-    }
-
-
-@app.post("/embodiment/event", dependencies=[Depends(verify_sync_token)])
-async def embodiment_event(payload: dict):
-    event_msg = {
-        "type": "embodiment",
-        "speak": payload.get("speak"),
-        "expression": payload.get("expression"),
-        "gesture": payload.get("gesture"),
-        "state": payload.get("state"),
-        "duration": payload.get("duration", 3.0),
-        "source": payload.get("source", "mcp"),
-    }
-    delivered = 0
-    for connection in list(manager.active_connections):
-        try:
-            await connection.send_json(event_msg)
-            delivered += 1
-        except Exception:
-            pass
-    return {"status": "ok", "delivered_to": delivered}
-
-
 @app.get("/memory/facts", dependencies=[Depends(verify_sync_token)])
 async def get_memories(category: str = None):
     try:

@@ -56,6 +56,27 @@ from agents.provider_registry import (
     ProviderConfig
 )
 
+def _resolve_claude_model(model_name: str) -> str:
+    """Use the user's Claude model if it is a real model ID; otherwise the registry default."""
+    name = (model_name or "").strip()
+    # "claude-3" is a legacy settings placeholder, not a valid API model ID.
+    if name.startswith("claude-") and name != "claude-3":
+        return name
+    return resolve_model_name("anthropic", None)
+
+def _anthropic_text(data: dict) -> str:
+    """Join the text blocks of a Messages API response.
+
+    Current Claude models can return thinking blocks before the answer, and a
+    refusal can return no content at all, so content[0]["text"] is not safe.
+    """
+    if not isinstance(data, dict) or "content" not in data:
+        return f"Anthropic Error: {data}"
+    text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
+    if not text and data.get("stop_reason") == "refusal":
+        return "⚠️ The model declined to answer this request."
+    return text
+
 def _resolve_gemini_model(model_name: str) -> str:
     if not model_name:
         return "gemini-2.5-flash"
@@ -566,15 +587,15 @@ def handle_user_query(
             for m in messages:
                 if m["role"] == "system": anth_system += m["content"] + "\n"
                 else: anthropic_messages.append(m)
-            target_model = resolve_model_name("anthropic", model)
+            target_model = _resolve_claude_model(model)
             r = requests.post(
                 "https://api.anthropic.com/v1/messages",
                 headers={"x-api-key": final_api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
-                json={"model": target_model, "system": anth_system, "messages": anthropic_messages, "max_tokens": 1024},
+                json={"model": target_model, "system": anth_system, "messages": anthropic_messages, "max_tokens": 4096},
                 timeout=30
             )
             data = r.json()
-            response_text = data["content"][0]["text"] if "content" in data else f"Anthropic Error: {data}"
+            response_text = _anthropic_text(data)
         elif provider.lower() == "gemini" and final_api_key:
             import requests
             gem_model = _resolve_gemini_model(model)
@@ -1050,10 +1071,10 @@ async def stream_user_query(
             resp = requests.post(
                 "https://api.anthropic.com/v1/messages",
                 headers={"x-api-key": final_api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
-                json={"model": target_model, "system": anth_system, "messages": anthropic_messages, "max_tokens": 1024}
+                json={"model": _resolve_claude_model(model), "system": anth_system, "messages": anthropic_messages, "max_tokens": 4096}
             )
             data = resp.json()
-            full_response = data["content"][0]["text"] if "content" in data else f"Anthropic Error: {data}"
+            full_response = _anthropic_text(data)
             yield json.dumps({"token": full_response, "action": action}) + "\n"
         else:
             from agents.local_llm import LocalLLM

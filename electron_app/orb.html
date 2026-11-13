@@ -456,8 +456,9 @@
         // Conversational co-speech kinesics variables
         let manualGesture = null;
         let manualGestureTimer = 0;
-        let manualExpression = null;
-        let manualExpressionTimer = 0;
+        // Facial expression requested by an external brain or LLM via the embodiment API.
+        // { name: 'happy'|'sad'|'angry'|'surprised'|'relaxed'|'neutral', remaining: seconds }
+        let expressionOverride = null;
         let speechPhraseTimer = 0;
         let speechPhraseDuration = 3.2;
         let speechGestureIndex = 0;
@@ -1171,19 +1172,16 @@
                 }
 
                 // 4. Emotional Expression States
-                if (manualExpression) {
-                    manualExpressionTimer -= delta;
-                    if (manualExpressionTimer <= 0) manualExpression = null;
+                if (expressionOverride) {
+                    expressionOverride.remaining -= delta;
+                    if (expressionOverride.remaining <= 0) expressionOverride = null;
                 }
                 if (currentVrm.expressionManager) {
-                    ['happy', 'sad', 'angry', 'surprised', 'relaxed', 'neutral'].forEach(expr => {
-                        currentVrm.expressionManager.setValue(expr, 0.0);
-                    });
-                    if (manualExpression) {
-                        currentVrm.expressionManager.setValue(manualExpression, 0.85);
-                        if (manualExpression !== 'neutral') {
-                            currentVrm.expressionManager.setValue('neutral', 0.15);
-                        }
+                    if (expressionOverride) {
+                        const em = currentVrm.expressionManager;
+                        ['happy', 'sad', 'angry', 'surprised', 'relaxed', 'neutral'].forEach((name) => {
+                            em.setValue(name, name === expressionOverride.name ? 0.8 : (name === 'neutral' ? 0.15 : 0));
+                        });
                     } else if (currentOrbState === 'listening') {
                         currentVrm.expressionManager.setValue('happy', 0.35);
                         currentVrm.expressionManager.setValue('surprised', 0.25);
@@ -1892,31 +1890,40 @@
                 }
             };
             ws.addEventListener('message', (event) => {
-                try {
-                    const data = JSON.parse(event.data);
-                    if (data.type === 'embodiment') {
-                        const dur = Number(data.duration) || 3.0;
-                        if (data.expression) {
-                            manualExpression = data.expression;
-                            manualExpressionTimer = dur;
-                        }
-                        if (data.state) {
-                            if (!(data.state === 'idle' && data.source === 'llm' && isAgentSpeaking)) {
-                                setLocalOrbStatus(data.state);
-                            }
-                        }
-                        if (data.speak) {
-                            speakText(data.speak);
-                        }
-                        if (data.gesture) {
-                            manualGesture = data.gesture;
-                            manualGestureTimer = dur;
-                        }
-                    }
-                } catch (e) {}
+                let data;
+                try { data = JSON.parse(event.data); } catch (e) { return; }
+                if (data.type === 'embodiment') handleEmbodimentEvent(data.payload || data);
             });
             ws.onclose = () => setTimeout(setupWebSocket, 3000);
             ws.onerror = (e) => console.error("Orb WS Error:", e);
+        }
+
+        // ══════════════════════════════════════════════════════════════════════
+        // Embodiment API: lets an external brain (e.g. Claude Desktop through
+        // python_backend/mcp_server.py) drive this face. See POST /embodiment/event.
+        // ══════════════════════════════════════════════════════════════════════
+        const EMBODIMENT_GESTURES = ['wave', 'nod', 'heart', 'thinking'];
+        const EMBODIMENT_EXPRESSIONS = ['happy', 'sad', 'angry', 'surprised', 'relaxed', 'neutral'];
+        const EMBODIMENT_STATES = ['idle', 'listening', 'thinking', 'speaking'];
+
+        function handleEmbodimentEvent(p) {
+            const duration = Math.min(Math.max(Number(p.duration) || 2.5, 0.2), 30);
+            if (EMBODIMENT_GESTURES.includes(p.gesture)) {
+                manualGesture = p.gesture;
+                manualGestureTimer = duration;
+            }
+            if (EMBODIMENT_EXPRESSIONS.includes(p.expression)) {
+                expressionOverride = { name: p.expression, remaining: duration };
+            }
+            if (typeof p.speak === 'string' && p.speak.trim()) {
+                // speakText sets the 'speaking' state itself and strips any markup.
+                statusText.innerText = p.speak.substring(0, 40).toUpperCase();
+                speakText(p.speak);
+            } else if (EMBODIMENT_STATES.includes(p.state)) {
+                if (!(p.state === 'idle' && p.source === 'llm' && isAgentSpeaking)) {
+                    setLocalOrbStatus(p.state);
+                }
+            }
         }
         setupWebSocket();
 

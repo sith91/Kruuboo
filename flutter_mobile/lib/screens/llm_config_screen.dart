@@ -23,7 +23,7 @@ class _LLMConfigScreenState extends State<LLMConfigScreen> {
   final List<String> _providers = ['OpenAI', 'Claude', 'Deepseek', 'Gemini', 'Grok', 'Kimi', 'Groq', 'OpenRouter', 'Mistral', 'Custom', 'Local'];
   final Map<String, List<String>> _modelsPerProvider = {
     'OpenAI': ['gpt-4-turbo', 'gpt-4o', 'gpt-3.5-turbo'],
-    'Claude': ['claude-opus-4-5', 'claude-sonnet-4-5', 'claude-3-haiku'],
+    'Claude': ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'],
     'Deepseek': ['deepseek-chat', 'deepseek-coder'],
     'Gemini': ['gemini-2.5-flash', 'gemini-1.5-flash', 'gemini-1.5-pro'],
     'Grok': ['grok-3', 'grok-3-mini', 'grok-beta'],

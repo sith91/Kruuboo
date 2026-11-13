@@ -1,0 +1,2 @@
+# Only needed for the MCP connector (mcp_server.py); not bundled into the backend.
+mcp>=2,<3

@@ -407,6 +407,10 @@ class _MainScreenState extends State<MainScreen> {
       gesture = 'thinking';
     }
 
+    _applyAvatarState(emotion, gesture);
+  }
+
+  void _applyAvatarState(String emotion, String? gesture) {
     setState(() {
       _currentEmotion = emotion;
       if (gesture != null) {
@@ -436,7 +440,9 @@ class _MainScreenState extends State<MainScreen> {
     _wsSubscription = _apiService.getWebSocketStream().listen((data) {
       try {
         final event = json.decode(data);
-        if (event['type'] == 'message') {
+        if (event['type'] == 'embodiment') {
+          _handleEmbodimentEvent(Map<String, dynamic>.from(event['payload'] ?? event));
+        } else if (event['type'] == 'message') {
           final role = event['role'];
           final content = event['content'];
 
@@ -448,33 +454,6 @@ class _MainScreenState extends State<MainScreen> {
             _messages.add({"role": role, "content": content});
           });
           _scrollToBottom();
-        } else if (event['type'] == 'embodiment') {
-          final String? expr = event['expression']?.toString();
-          final String? gest = event['gesture']?.toString();
-          final String? stateStr = event['state']?.toString();
-          final String? speakText = event['speak']?.toString();
-          setState(() {
-            if (expr != null && expr.isNotEmpty) {
-              _currentEmotion = expr;
-            }
-            if (gest != null && gest.isNotEmpty) {
-              _currentGesture = gest;
-              _gestureTriggerId++;
-            }
-            if (stateStr == 'idle') _orbState = OrbState.idle;
-            else if (stateStr == 'listening') _orbState = OrbState.listening;
-            else if (stateStr == 'thinking') _orbState = OrbState.thinking;
-            else if (stateStr == 'speaking') _orbState = OrbState.speaking;
-          });
-          _overlayService.shareDataToOverlay({
-            if (stateStr != null) 'state': stateStr,
-            'emotion': _currentEmotion,
-            if (gest != null) 'gesture': gest,
-            if (gest != null) 'gestureTriggerId': _gestureTriggerId,
-          });
-          if (speakText != null && speakText.trim().isNotEmpty) {
-            _speak(speakText);
-          }
         }
       } catch (e) {
         debugPrint("WS Error: $e");
@@ -483,6 +462,39 @@ class _MainScreenState extends State<MainScreen> {
       debugPrint("WS Connection Error: $err");
       Future.delayed(const Duration(seconds: 5), _initWebSocket);
     });
+  }
+
+  // Embodiment API: an external brain (e.g. Claude Desktop through
+  // python_backend/mcp_server.py) drives this avatar via POST /embodiment/event.
+  static const _embodimentGestures = {'wave', 'nod', 'heart', 'thinking'};
+  static const _embodimentExpressions = {'happy', 'sad', 'angry', 'surprised', 'relaxed', 'neutral'};
+
+  void _handleEmbodimentEvent(Map<String, dynamic> p) {
+    if (!mounted) return;
+    final expression = p['expression'] as String?;
+    final gesture = p['gesture'] as String?;
+    final validExpression = _embodimentExpressions.contains(expression);
+    final validGesture = _embodimentGestures.contains(gesture);
+    if (validExpression || validGesture) {
+      _applyAvatarState(validExpression ? expression! : _currentEmotion, validGesture ? gesture : null);
+    }
+
+    final speak = p['speak'];
+    if (speak is String && speak.trim().isNotEmpty) {
+      _speak(speak);
+      return;
+    }
+    switch (p['state']) {
+      case 'thinking':
+        setState(() => _orbState = OrbState.thinking);
+        break;
+      case 'listening':
+        setState(() => _orbState = OrbState.listening);
+        break;
+      case 'idle':
+        setState(() => _orbState = OrbState.idle);
+        break;
+    }
   }
 
   void _initTts() async {
