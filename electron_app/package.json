@@ -2,13 +2,17 @@
   "name": "kruboo-ai-assistant",
   "productName": "Kruboo",
   "version": "1.0.0",
-  "description": "Kruboo — Your personal AI Assistant for macOS",
+  "description": "Kruboo — your personal AI assistant with a face",
   "main": "main.js",
   "scripts": {
+    "postinstall": "node scripts/vendor_three_addons.js",
     "start": "electron .",
-    "dist": "electron-builder",
-    "pack": "electron-builder --dir",
-    "build-backend": "bash scripts/build_backend.sh"
+    "build-backend": "bash scripts/build_backend.sh",
+    "dist": "electron-builder --publish never",
+    "dist:mac": "npm run build-backend && electron-builder --mac --publish never",
+    "dist:win": "npm run build-backend && electron-builder --win --publish never",
+    "dist:linux": "npm run build-backend && electron-builder --linux --publish never",
+    "pack": "electron-builder --dir"
   },
   "keywords": [],
   "author": "Kruboo",
@@ -32,26 +36,28 @@
         "filter": [
           "**/*"
         ]
+      },
+      {
+        "from": "resources/kruboo_mcp",
+        "to": "kruboo_mcp",
+        "filter": [
+          "**/*"
+        ]
       }
     ],
     "mac": {
       "category": "public.app-category.productivity",
       "icon": "assets/icon.icns",
       "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "arm64",
-            "x64"
-          ]
-        }
+        "dmg"
       ],
       "extendInfo": {
         "NSMicrophoneUsageDescription": "Kruboo needs microphone access to listen for your voice commands.",
-        "NSAppleEventsUsageDescription": "Kruboo uses Apple Events to control media playback."
+        "NSAppleEventsUsageDescription": "Kruboo uses Apple Events to control media playback.",
+        "NSCameraUsageDescription": "Kruboo uses the camera only when you ask it to look at something."
       },
-      "entitlements": "build/entitlements.mac.plist",
-      "entitlementsInherit": "build/entitlements.mac.plist",
+      "entitlements": "build-resources/entitlements.mac.plist",
+      "entitlementsInherit": "build-resources/entitlements.mac.plist",
       "hardenedRuntime": true,
       "gatekeeperAssess": false
     },
@@ -102,13 +108,15 @@
         "rpm"
       ],
       "category": "Utility",
-      "icon": "assets/icon.png"
+      "icon": "assets/icon.png",
+      "maintainer": "Kruboo",
+      "synopsis": "Personal AI assistant with a 3D avatar"
     },
     "publish": [
       {
         "provider": "github",
-        "owner": "kruboo-ai",
-        "repo": "kruboo"
+        "owner": "sith91",
+        "repo": "Kruuboo"
       }
     ]
   },
@@ -120,5 +128,6 @@
     "jimp": "^0.22.12",
     "keytar": "^7.9.0",
     "three": "^0.185.1"
-  }
+  },
+  "homepage": "https://github.com/sith91/Kruuboo"
 }

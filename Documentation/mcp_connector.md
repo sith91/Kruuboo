@@ -28,7 +28,34 @@ python_backend/main.py ── WebSocket {"type": "embodiment"} ──► Desktop
 | `status()` | Checks that Kruboo is running and how many avatars are open |
 | `remember(fact)` / `recall()` | Reads and writes Kruboo's long-term memory, shared with Kruboo's own brain |
 
-## Setup
+## Setup with the installed app
+
+The installers ship the connector as a ready-made program, so you don't need Python. Point your
+AI app at it:
+
+| OS | Connector path |
+|---|---|
+| macOS | `/Applications/Kruboo.app/Contents/Resources/kruboo_mcp/kruboo_mcp` |
+| Windows | `%LOCALAPPDATA%\Programs\Kruboo\resources\kruboo_mcp\kruboo_mcp.exe` |
+| Linux (.deb/.rpm) | `/opt/Kruboo/resources/kruboo_mcp/kruboo_mcp` |
+
+For example, in Claude Desktop's `claude_desktop_config.json` on macOS:
+
+```json
+{
+  "mcpServers": {
+    "kruboo": {
+      "command": "/Applications/Kruboo.app/Contents/Resources/kruboo_mcp/kruboo_mcp"
+    }
+  }
+}
+```
+
+On Windows, write the path with doubled backslashes and your real user folder, e.g.
+`"C:\\Users\\you\\AppData\\Local\\Programs\\Kruboo\\resources\\kruboo_mcp\\kruboo_mcp.exe"`.
+Keep Kruboo running while you use the connector.
+
+## Setup from source
 
 1. Start Kruboo as usual. On startup the backend writes its port to `~/.kruboo/backend.json`,
    which is how the connector finds it.

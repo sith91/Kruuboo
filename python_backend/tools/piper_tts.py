@@ -5,6 +5,7 @@ import wave
 import base64
 import asyncio
 from typing import Generator, AsyncGenerator, Optional, List
+from tools.app_paths import bundled, data_dir
 
 class PiperTTSEngine:
     """
@@ -15,7 +16,10 @@ class PiperTTSEngine:
     _instance: Optional['PiperTTSEngine'] = None
 
     def __init__(self, model_name: str = "en_US-lessac-medium.onnx"):
-        self.model_dir = os.path.join(os.path.dirname(__file__), "..", "assets", "piper_voices")
+        # Voices placed in the user data folder win over ones shipped with the app.
+        user_voices = os.path.join(data_dir(), "assets", "piper_voices")
+        self.model_dir = user_voices if os.path.exists(os.path.join(user_voices, model_name)) \
+            else bundled("assets", "piper_voices")
         self.model_path = os.path.join(self.model_dir, model_name)
         self.config_path = os.path.join(self.model_dir, f"{model_name}.json")
         self.voice = None

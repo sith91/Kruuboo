@@ -5,7 +5,9 @@ import io
 import os
 
 # Initialize Vosk Model once on startup
-MODEL_DIR = os.path.join(os.path.dirname(__file__), "..", "vosk-model-small-en-us-0.15")
+from tools.app_paths import bundled
+
+MODEL_DIR = bundled("vosk-model-small-en-us-0.15")
 
 print(f"Loading Vosk STT Model from {MODEL_DIR}...")
 if not os.path.exists(MODEL_DIR):

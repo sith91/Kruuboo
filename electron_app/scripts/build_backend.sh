@@ -1,56 +1,85 @@
 #!/usr/bin/env bash
-# scripts/build_backend.sh – builds the main Python FastAPI backend using its PyInstaller spec
-# This script is invoked via the npm script "build-backend".
+# Builds the Python backend and the MCP connector into standalone executables and
+# places them where electron-builder picks them up:
+#   electron_app/resources/kruboo_backend/   (folder)
+#   electron_app/resources/kruboo_mcp/       (single executable)
+#
+# Run on the OS you are building the installer for (PyInstaller can't cross-compile):
+#   macOS / Linux:  bash electron_app/scripts/build_backend.sh
+#   Windows:        run the same command in Git Bash
+# Needs Python 3.11 (set PYTHON_BIN to choose the interpreter) and internet access.
 
-set -e
+set -euo pipefail
 
-# Resolve repository root and directory paths
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/../.." && pwd)
 ELECTRON_DIR="$REPO_ROOT/electron_app"
 PYTHON_DIR="$REPO_ROOT/python_backend"
+RESOURCES_DIR="$ELECTRON_DIR/resources"
 
-echo "=== Packaging Python Backend ==="
-echo "Repo root: $REPO_ROOT"
-echo "Python directory: $PYTHON_DIR"
-echo "Electron directory: $ELECTRON_DIR"
+case "$(uname -s)" in
+  Darwin) OS=mac ;;
+  Linux) OS=linux ;;
+  MINGW*|MSYS*|CYGWIN*) OS=win ;;
+  *) echo "Unsupported OS: $(uname -s)"; exit 1 ;;
+esac
+ARCH=$(uname -m)
+EXE_SUFFIX=""; [ "$OS" = win ] && EXE_SUFFIX=".exe"
+# On Windows, "python3" is often the Microsoft Store placeholder; python.org installs "python".
+if [ "$OS" = win ]; then PYTHON=${PYTHON_BIN:-python}; else PYTHON=${PYTHON_BIN:-python3}; fi
 
+echo "=== Building Kruboo backend for $OS/$ARCH with $($PYTHON --version) ==="
 cd "$PYTHON_DIR"
 
-# Use the virtual environment inside python_backend if present
-if [ -d "venv" ]; then
-  echo "Activating virtualenv at python_backend/venv..."
-  source "venv/bin/activate"
+# Fresh virtual environment so only the declared dependencies get bundled.
+make_venv() {
+  rm -rf "$1"
+  "$PYTHON" -m venv "$1"
+  if [ "$OS" = win ]; then VENV_PY="$1/Scripts/python.exe"; else VENV_PY="$1/bin/python"; fi
+  "$VENV_PY" -m pip install --quiet --upgrade pip
+}
+
+# ── 1. Backend dependencies ────────────────────────────────────────────────
+make_venv .venv-build
+BACKEND_PY=$VENV_PY
+
+# PyTorch: CPU-only builds keep the installer small (no CUDA). Intel Macs only
+# have wheels up to torch 2.2.2.
+if [ "$OS" = mac ] && [ "$ARCH" = x86_64 ]; then
+  "$BACKEND_PY" -m pip install --quiet "torch==2.2.2"
+elif [ "$OS" = mac ]; then
+  "$BACKEND_PY" -m pip install --quiet "torch==2.8.0"
+else
+  "$BACKEND_PY" -m pip install --quiet "torch==2.8.0" --index-url https://download.pytorch.org/whl/cpu
+fi
+grep -v '^torch==' requirements_desktop.txt > .requirements_build.txt
+"$BACKEND_PY" -m pip install --quiet -r .requirements_build.txt
+rm -f .requirements_build.txt
+
+# ── 2. Offline speech-to-text model (bundled into the app) ────────────────
+VOSK_MODEL=vosk-model-small-en-us-0.15
+if [ ! -d "$VOSK_MODEL" ]; then
+  echo "Downloading $VOSK_MODEL..."
+  curl -fsSL -o vosk.zip "https://alphacephei.com/vosk/models/$VOSK_MODEL.zip"
+  "$BACKEND_PY" -c "import zipfile; zipfile.ZipFile('vosk.zip').extractall('.')"
+  rm -f vosk.zip
 fi
 
-PYTHON=${PYTHON_BIN:-python3}
+# ── 3. Build the backend ───────────────────────────────────────────────────
+"$BACKEND_PY" -m PyInstaller --noconfirm --clean backend.spec
 
-# Install backend Python dependencies
-echo "Installing Python dependencies..."
-$PYTHON -m pip install -r requirements.txt
+# ── 4. Build the MCP connector (its own environment: newer FastAPI/Starlette) ──
+make_venv .venv-build-mcp
+"$VENV_PY" -m pip install --quiet -r requirements_mcp.txt "pyinstaller>=6.10"
+"$VENV_PY" -m PyInstaller --noconfirm --clean mcp_server.spec
 
-# Ensure PyInstaller is installed
-if ! $PYTHON -m pip show pyinstaller > /dev/null 2>&1; then
-  echo "Installing PyInstaller..."
-  $PYTHON -m pip install pyinstaller
+# ── 5. Hand the results to Electron ────────────────────────────────────────
+rm -rf "$RESOURCES_DIR/kruboo_backend" "$RESOURCES_DIR/kruboo_mcp"
+mkdir -p "$RESOURCES_DIR/kruboo_mcp"
+cp -R dist/kruboo_backend "$RESOURCES_DIR/kruboo_backend"
+cp "dist/kruboo_mcp$EXE_SUFFIX" "$RESOURCES_DIR/kruboo_mcp/"
+if [ "$OS" != win ]; then
+  chmod +x "$RESOURCES_DIR/kruboo_backend/kruboo_backend" "$RESOURCES_DIR/kruboo_mcp/kruboo_mcp"
 fi
 
-# Build the backend executable via spec file
-echo "Building backend with PyInstaller using backend.spec..."
-$PYTHON -m PyInstaller --noconfirm backend.spec
-
-# Ensure destination directory in electron_app resources exists and is clean
-OUTPUT_DIR="$ELECTRON_DIR/resources/kruboo_backend"
-echo "Cleaning and copying build output to $OUTPUT_DIR..."
-rm -rf "$OUTPUT_DIR"
-mkdir -p "$ELECTRON_DIR/resources"
-
-# Copy the built directory containing the binary, internal files, and libraries
-cp -R dist/kruboo_backend "$OUTPUT_DIR"
-
-# Set executable permission for the binary on macOS/Linux
-if [ -f "$OUTPUT_DIR/kruboo_backend" ]; then
-  chmod +x "$OUTPUT_DIR/kruboo_backend"
-fi
-
-echo "Backend binary and assets successfully placed in $OUTPUT_DIR"
+echo "=== Done: backend and MCP connector are in $RESOURCES_DIR ==="

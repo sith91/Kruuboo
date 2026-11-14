@@ -1,3 +1,8 @@
+# Must run before the imports below: some modules open files (e.g. memory.db)
+# relative to the working directory as soon as they are imported.
+from tools.app_paths import prepare_data_dir
+prepare_data_dir()
+
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Header, Request, Depends, WebSocket, WebSocketDisconnect, BackgroundTasks
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -1323,12 +1328,18 @@ async def process_tts(request: dict):
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 if __name__ == "__main__":
-    should_reload = os.getenv("DEV_MODE", "false").lower() == "true"
+    import sys
     backend_port = int(os.getenv("PORT", 8000))
     _write_backend_discovery(backend_port)
     # Bind to 127.0.0.1 by default unless PAIRING_MODE=true or HOST is explicitly set
     pairing_enabled = os.getenv("PAIRING_MODE", "false").lower() in ("true", "1", "yes")
     bind_host = os.getenv("HOST", "0.0.0.0" if pairing_enabled else "127.0.0.1")
+    if getattr(sys, "frozen", False):
+        # Installed app (PyInstaller): "main:app" can't be re-imported by name, and
+        # auto-reload only makes sense when running from source.
+        uvicorn.run(app, host=bind_host, port=backend_port)
+        sys.exit(0)
+    should_reload = os.getenv("DEV_MODE", "false").lower() == "true"
     uvicorn.run(
         "main:app", 
         host=bind_host, 

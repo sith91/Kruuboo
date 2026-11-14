@@ -64,7 +64,8 @@ function startBackend() {
   if (isPackaged) {
     // Bundled binary lives at Contents/Resources/kruboo_backend/kruboo_backend
     const resourcesPath = process.resourcesPath;
-    backendExe = path.join(resourcesPath, 'kruboo_backend', 'kruboo_backend');
+    const exeName = process.platform === 'win32' ? 'kruboo_backend.exe' : 'kruboo_backend';
+    backendExe = path.join(resourcesPath, 'kruboo_backend', exeName);
     backendArgs = [];
     backendCwd = path.join(resourcesPath, 'kruboo_backend');
   } else {
@@ -92,6 +93,9 @@ function startBackend() {
     env: {
       ...process.env,
       PORT: backendPort.toString(),
+      // The install folder is read-only (app bundle / Program Files / AppImage), so the
+      // installed backend keeps its database, settings, uploads and models here.
+      ...(isPackaged ? { KRUBOO_DATA_DIR: path.join(app.getPath('userData'), 'backend') } : {}),
     },
     detached: false,
     stdio: ['ignore', 'pipe', 'pipe']
@@ -255,7 +259,8 @@ app.whenReady().then(async () => {
   if (!app.isPackaged) {
     console.log('Skipping auto-updates in dev mode');
   } else {
-    autoUpdater.checkForUpdatesAndNotify();
+    // Offline, or no release published yet: the 'error' handler below logs it.
+    autoUpdater.checkForUpdatesAndNotify().catch(() => {});
     autoUpdater.on('update-available', info => {
       console.log('Update available:', info.version);
     });

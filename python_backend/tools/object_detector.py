@@ -1,5 +1,6 @@
 import os
 import cv2
+from tools.app_paths import writable
 import numpy as np
 import base64
 import urllib.request
@@ -30,9 +31,7 @@ def download_model_files(model_dir):
 def detect_objects_locally(image_base64: str) -> str:
     try:
         # Resolve model directory in python_backend
-        base_dir = os.path.dirname(os.path.dirname(__file__))
-        model_dir = os.path.join(base_dir, "models")
-        os.makedirs(model_dir, exist_ok=True)
+        model_dir = writable("models")
         
         prototxt_path, model_path = download_model_files(model_dir)
         

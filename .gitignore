@@ -57,3 +57,11 @@ python_backend/.sync_config.json
 python_backend/build/
 python_backend/dist/
 electron_app/resources/
+
+# Desktop installer build outputs (electron_app/scripts/build_backend.sh)
+python_backend/.venv-build/
+python_backend/.venv-build-mcp/
+python_backend/build/
+python_backend/dist/
+electron_app/resources/
+electron_app/vendor/

@@ -3,6 +3,7 @@ import io
 import wave
 import numpy as np
 import onnxruntime as ort
+from tools.app_paths import bundled
 from typing import Optional, Callable, Generator, Tuple
 
 class SileroVADStream:
@@ -26,9 +27,7 @@ class SileroVADStream:
         self.silence_timeout_ms = silence_timeout_ms
 
         if model_path is None:
-            default_path = os.path.join(
-                os.path.dirname(__file__), "..", "assets", "silero_vad.onnx"
-            )
+            default_path = bundled("assets", "silero_vad.onnx")
             model_path = default_path if os.path.exists(default_path) else "assets/silero_vad.onnx"
 
         self.model_path = model_path
