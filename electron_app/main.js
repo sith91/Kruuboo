@@ -1,4 +1,5 @@
-const { app, dialog, BrowserWindow, ipcMain, screen, Menu, systemPreferences, Tray, nativeImage } = require('electron');
+const { app, dialog, BrowserWindow, ipcMain, screen, Menu, systemPreferences, Tray, nativeImage, shell } = require('electron');
+const claudeConnect = require('./claude-connect');
 const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const { spawn } = require('child_process');
@@ -614,6 +615,21 @@ ipcMain.on('set-orb-status', (event, status) => {
     icon.setTemplateImage(true);
     tray.setImage(icon);
 });
+
+// ---- One-click "Connect to Claude" (Claude Desktop MCP connector) ----
+function claudeEntryOpts() {
+  return { isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appDir: __dirname };
+}
+ipcMain.handle('claude-status', async () => claudeConnect.getStatus(claudeEntryOpts()));
+ipcMain.handle('claude-connect', async () => {
+  try { return claudeConnect.connect(claudeEntryOpts()); }
+  catch (e) { return { ok: false, state: 'error', message: `Couldn't connect: ${e.message}` }; }
+});
+ipcMain.handle('claude-disconnect', async () => {
+  try { return claudeConnect.disconnect(); }
+  catch (e) { return { ok: false, state: 'error', message: `Couldn't disconnect: ${e.message}` }; }
+});
+ipcMain.handle('claude-open-download', async () => shell.openExternal(claudeConnect.DOWNLOAD_URL));
 
 ipcMain.handle('run-command', async (event, cmd) => {
   const { exec } = require('child_process');

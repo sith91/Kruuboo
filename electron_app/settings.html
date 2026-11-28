@@ -458,6 +458,25 @@
 
         <!-- Connections Tab -->
         <div id="connections" class="tab-content">
+            <div class="section-title">Claude</div>
+            <div class="plugin-item" id="claude-card" style="flex-direction: column; align-items: stretch; gap: 8px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+                    <div style="display:flex; flex-direction:column; gap:2px;">
+                        <span style="font-weight: 600;">🤖 Use Kruboo with Claude</span>
+                        <small style="font-size:10px; color:#888;">Lets the Claude Desktop app talk through Kruboo: it speaks out loud, smiles, waves and remembers things for you.</small>
+                    </div>
+                    <button id="claude-connect-btn" class="connect-btn" style="margin: 0; padding: 6px 12px; border-radius: 8px; font-size: 11px; cursor: pointer; background: var(--accent); color: white; border: none; white-space: nowrap;">Connect</button>
+                </div>
+                <p id="claude-status" style="font-size: 11px; color: #888; margin: 0; padding-left: 2px;">Checking…</p>
+                <ol id="claude-next-steps" style="display: none; font-size: 11px; color: inherit; opacity: 0.85; margin: 0; padding-left: 18px; line-height: 1.6;">
+                    <li><b>Quit Claude completely</b>, not just its window. Mac: Claude menu → Quit Claude. Windows: close Claude, then right-click its icon near the clock → Quit.</li>
+                    <li><b>Open Claude again.</b></li>
+                    <li>Keep Kruboo open, then ask Claude: <i>“Say hello to me through Kruboo and wave.”</i></li>
+                    <li>The first time, Claude asks for permission to use Kruboo. Choose <b>Always allow</b>.</li>
+                </ol>
+                <button id="claude-disconnect-btn" style="display: none; align-self: flex-start; margin: 0; padding: 4px 10px; border-radius: 8px; font-size: 10px; cursor: pointer; background: transparent; color: #888; border: 1px solid rgba(136,136,136,0.4);">Disconnect</button>
+            </div>
+
             <div class="section-title">Core Plugins</div>
             <div class="plugin-item">
                 <span>🌐 Web Browser Agent</span>
@@ -1784,6 +1803,59 @@
         fetchMemories();
         fetchAutomations();
         fetchActiveIoTConfigs();
+    </script>
+
+    <script>
+        // ── Connect to Claude (one click; see claude-connect.js) ──
+        (function () {
+            const btn = document.getElementById('claude-connect-btn');
+            const statusEl = document.getElementById('claude-status');
+            const steps = document.getElementById('claude-next-steps');
+            const disconnectBtn = document.getElementById('claude-disconnect-btn');
+            if (!btn || !window.aiBackend || !window.aiBackend.claudeStatus) return;
+            let state = null;
+
+            function render(result, justConnected) {
+                state = result.state;
+                statusEl.textContent = result.message;
+                statusEl.style.color = state === 'connected' ? '#16a34a' : (state === 'unreadable' || state === 'error') ? '#dc2626' : '#888';
+                btn.disabled = false;
+                btn.style.display = '';
+                if (state === 'not_installed') btn.textContent = 'Get Claude Desktop';
+                else if (state === 'outdated') btn.textContent = 'Update';
+                else if (state === 'connected') btn.style.display = 'none';
+                else btn.textContent = 'Connect';
+                if (state === 'unreadable' || state === 'error') btn.textContent = 'Try again';
+                steps.style.display = justConnected ? '' : 'none';
+                disconnectBtn.style.display = state === 'connected' ? '' : 'none';
+            }
+
+            async function refresh() {
+                try { render(await window.aiBackend.claudeStatus()); }
+                catch (e) { render({ state: 'error', message: 'Couldn\'t check the Claude connection.' }); }
+            }
+
+            btn.addEventListener('click', async () => {
+                if (state === 'not_installed') {
+                    window.aiBackend.claudeOpenDownload();
+                    statusEl.textContent = 'Install Claude Desktop, open it once, then come back and click Connect.';
+                    btn.textContent = 'Check again';
+                    state = 'waiting';
+                    return;
+                }
+                if (state === 'waiting') return refresh();
+                btn.disabled = true;
+                btn.textContent = 'Connecting…';
+                const result = await window.aiBackend.claudeConnect();
+                render(result, result.ok);
+            });
+
+            disconnectBtn.addEventListener('click', async () => {
+                render(await window.aiBackend.claudeDisconnect());
+            });
+
+            refresh();
+        })();
     </script>
 </body>
 </html>

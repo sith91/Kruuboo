@@ -30,6 +30,10 @@ python_backend/main.py ── WebSocket {"type": "embodiment"} ──► Desktop
 
 ## Setup with the installed app
 
+**Easiest:** in Kruboo, open **Settings → Plugins → Use Kruboo with Claude** and click
+**Connect**. That adds the connector to Claude Desktop for you (see
+[Use Kruboo with Claude](./connect_to_claude.md)). To set it up by hand instead:
+
 The installers ship the connector as a ready-made program, so you don't need Python. Point your
 AI app at it:
 

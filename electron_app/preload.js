@@ -57,5 +57,10 @@ contextBridge.exposeInMainWorld('aiBackend', {
   savePersona: (persona) => ipcRenderer.invoke('persona-save', persona),
   deletePersona: (id) => ipcRenderer.invoke('persona-delete', id),
   runCommand: (cmd) => ipcRenderer.invoke('run-command', cmd),
+  // Connect to Claude Desktop
+  claudeStatus: () => ipcRenderer.invoke('claude-status'),
+  claudeConnect: () => ipcRenderer.invoke('claude-connect'),
+  claudeDisconnect: () => ipcRenderer.invoke('claude-disconnect'),
+  claudeOpenDownload: () => ipcRenderer.invoke('claude-open-download'),
   proposeCommands: (query) => ipcRenderer.invoke('propose-commands', query)
 });

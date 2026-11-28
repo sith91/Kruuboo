@@ -5,6 +5,7 @@ An ultra-low-latency, cross-platform AI assistant ecosystem engineered for real-
 ## 🚀 Quick Navigation
 - 🌟 **[Kruboo Vision: The Face & Embodiment Layer for Modern LLMs](./Documentation/kruboo_vision_and_embodiment.md)**: Product vision, embodiment architecture, and ecosystem comparison.
 - 📦 **[Desktop Installers](./Documentation/desktop_installers.md)**: Build and install Kruboo on macOS, Windows and Linux.
+- 🤖 **[Use Kruboo with Claude](./Documentation/connect_to_claude.md)**: One-click setup guide for everyone: Claude talks, smiles and waves through Kruboo.
 - 🔌 **[MCP Connector: Give Any AI a Face](./Documentation/mcp_connector.md)**: Let Claude Desktop, Claude Code, Cursor, ChatGPT and other MCP apps drive Kruboo's avatar.
 - 📖 **[Main Documentation & Setup](./Documentation/README.md)**: Full architecture, getting started instructions, and feature details.
 - ⚡ **[Dynamic App Discovery & Universal UI Automation](./Documentation/dynamic_app_discovery_and_automation.md)**: OS-level application indexing, category-based GUI automation, and web search fallback.
