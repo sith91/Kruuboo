@@ -225,7 +225,7 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
       case 'gpt-4':
         return {'provider': 'OpenAI', 'model': 'gpt-4'};
       case 'claude-3':
-        return {'provider': 'Claude', 'model': 'claude-3-5-sonnet-20241022'};
+        return {'provider': 'Claude', 'model': 'claude-sonnet-5-5'};
       case 'deepseek':
         return {'provider': 'Deepseek', 'model': 'deepseek-chat'};
       case 'kimi':

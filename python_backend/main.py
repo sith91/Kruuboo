@@ -1,7 +1,7 @@
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Header, Request, Depends, WebSocket, WebSocketDisconnect, BackgroundTasks
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from agents.assistant import handle_user_query, stream_user_query, _gmail_plugin, _calendar_plugin, memory
+from agents.assistant import handle_user_query, stream_user_query, infer_face_embodiment, _gmail_plugin, _calendar_plugin, memory
 from tools.object_detector import detect_objects_locally
 import uvicorn
 import os
@@ -43,6 +43,17 @@ app.add_middleware(
 requested_port = int(os.getenv("PORT", 8000))
 backend_port = get_free_port(requested_port)
 sync_manager = LocalSyncManager(port=backend_port)
+
+def _write_backend_discovery(port: int):
+    try:
+        from pathlib import Path
+        discovery_dir = Path.home() / ".kruboo"
+        discovery_dir.mkdir(parents=True, exist_ok=True)
+        (discovery_dir / "backend.json").write_text(json.dumps({"port": port}))
+    except Exception:
+        pass
+
+_write_backend_discovery(backend_port)
 
 # Initialize engine with callback to broadcast notifications via WebSocket
 def broadcast_notification(data):
@@ -97,8 +108,10 @@ manager = ConnectionManager()
 
 @app.websocket("/ws/{token}")
 async def websocket_endpoint(websocket: WebSocket, token: str):
-    # Verify token
-    if not sync_manager.verify_token(token) and token != "localhost":
+    # Verify token: "localhost" token is ONLY accepted from loopback addresses
+    client_host = websocket.client.host if websocket.client else ""
+    is_local_client = client_host in ("127.0.0.1", "localhost", "::1")
+    if not sync_manager.verify_token(token) and not (is_local_client and token == "localhost"):
         await websocket.close(code=1008)
         return
     
@@ -129,8 +142,16 @@ async def websocket_endpoint(websocket: WebSocket, token: str):
         print(f"WS: Streaming query: {query} (stream_audio={stream_audio})")
         # Broadcast user message first to all devices
         await manager.broadcast({"type": "message", "role": "user", "content": query})
+        await manager.broadcast({
+            "type": "embodiment",
+            "state": "thinking",
+            "gesture": "thinking",
+            "duration": 3.0,
+            "source": "llm",
+        })
         
         full_response = ""
+        sent_face_embodiment = False
         sentence_buffer = SentenceStreamBuffer()
         lock_training()
         loop = asyncio.get_running_loop()
@@ -152,6 +173,7 @@ async def websocket_endpoint(websocket: WebSocket, token: str):
             return "Sorry, I encountered an issue connecting to the AI service."
 
         is_error_response = False
+        feeling = query_data.get("feeling", "professional")
         try:
             async for chunk in stream_user_query(
                 query=query,
@@ -161,7 +183,7 @@ async def websocket_endpoint(websocket: WebSocket, token: str):
                 model=query_data.get("llm_model", "llama-3"),
                 api_key=query_data.get("api_key", ""),
                 allow_web_search=query_data.get("allow_web_search", True),
-                feeling=query_data.get("feeling", "professional"),
+                feeling=feeling,
                 chat_id=query_data.get("chat_id", "default"),
                 image=query_data.get("image", None),
                 privacy_mode=query_data.get("privacy_mode", False),
@@ -172,6 +194,18 @@ async def websocket_endpoint(websocket: WebSocket, token: str):
                     chunk_data = json.loads(chunk_str.strip())
                     token = chunk_data.get('token', '')
                     action = chunk_data.get('action', '')
+                    emb = chunk_data.get('embodiment')
+
+                    if emb and not sent_face_embodiment:
+                        sent_face_embodiment = True
+                        await manager.broadcast({
+                            "type": "embodiment",
+                            "expression": emb.get("expression"),
+                            "gesture": emb.get("gesture"),
+                            "state": "speaking",
+                            "duration": 4.0,
+                            "source": "llm",
+                        })
 
                     if token:
                         full_response += token
@@ -229,9 +263,21 @@ async def websocket_endpoint(websocket: WebSocket, token: str):
                             }
                         })
 
+            if not sent_face_embodiment and full_response.strip():
+                emb = infer_face_embodiment(full_response, feeling=feeling)
+                await manager.broadcast({
+                    "type": "embodiment",
+                    "expression": emb.get("expression"),
+                    "gesture": emb.get("gesture"),
+                    "state": "speaking",
+                    "duration": 4.0,
+                    "source": "llm",
+                })
+
             # After stream ends, broadcast full assistant message to sync other devices
             await manager.broadcast({"type": "message", "role": "assistant", "content": full_response})
             await websocket.send_json({"type": "chat_done"})
+            await manager.broadcast({"type": "embodiment", "state": "idle", "source": "llm"})
         except asyncio.CancelledError:
             print(f"[WS] Response generation cancelled (Interruption / Barge-in)")
             await websocket.send_json({"type": "chat_cancelled"})
@@ -463,6 +509,13 @@ async def process_query(request: QueryRequest):
     lock_training()
     try:
         import asyncio
+        await manager.broadcast({
+            "type": "embodiment",
+            "state": "thinking",
+            "gesture": "thinking",
+            "duration": 3.0,
+            "source": "llm",
+        })
         loop = asyncio.get_event_loop()
         response_text, action = await loop.run_in_executor(
             None,
@@ -479,6 +532,15 @@ async def process_query(request: QueryRequest):
                 privacy_mode=request.privacy_mode
             )
         )
+        emb = infer_face_embodiment(response_text, feeling=request.feeling)
+        await manager.broadcast({
+            "type": "embodiment",
+            "expression": emb.get("expression"),
+            "gesture": emb.get("gesture"),
+            "state": "idle",
+            "duration": 4.0,
+            "source": "llm",
+        })
         # Broadcast to other devices
         await manager.broadcast({"type": "message", "role": "user", "content": request.query})
         await manager.broadcast({"type": "message", "role": "assistant", "content": response_text})
@@ -509,11 +571,19 @@ async def process_query_stream(request: QueryRequest):
     print(f"DEBUG: Processing stream query: {request.query} (Provider: {request.llm_provider})")
     # Broadcast user message first
     await manager.broadcast({"type": "message", "role": "user", "content": request.query})
+    await manager.broadcast({
+        "type": "embodiment",
+        "state": "thinking",
+        "gesture": "thinking",
+        "duration": 3.0,
+        "source": "llm",
+    })
     
     async def broadcast_wrapper():
         lock_training()
         try:
             full_response = ""
+            sent_face_embodiment = False
             async for chunk in stream_user_query(
                 query=request.query,
                 language=request.language,
@@ -534,10 +604,33 @@ async def process_query_stream(request: QueryRequest):
                     data = json.loads(chunk_str.replace('data: ', '').strip())
                     if 'token' in data:
                         full_response += data['token']
+                    emb = data.get("embodiment")
+                    if emb and not sent_face_embodiment:
+                        sent_face_embodiment = True
+                        await manager.broadcast({
+                            "type": "embodiment",
+                            "expression": emb.get("expression"),
+                            "gesture": emb.get("gesture"),
+                            "state": "speaking",
+                            "duration": 4.0,
+                            "source": "llm",
+                        })
                 except:
                     pass
                 yield chunk
             
+            if not sent_face_embodiment and full_response.strip():
+                emb = infer_face_embodiment(full_response, feeling=request.feeling)
+                await manager.broadcast({
+                    "type": "embodiment",
+                    "expression": emb.get("expression"),
+                    "gesture": emb.get("gesture"),
+                    "state": "idle",
+                    "duration": 4.0,
+                    "source": "llm",
+                })
+            else:
+                await manager.broadcast({"type": "embodiment", "state": "idle", "source": "llm"})
             # After stream ends, broadcast full assistant message
             await manager.broadcast({"type": "message", "role": "assistant", "content": full_response})
         finally:
@@ -545,6 +638,38 @@ async def process_query_stream(request: QueryRequest):
 
     return StreamingResponse(broadcast_wrapper(), media_type="application/x-ndjson")
     
+@app.get("/embodiment/capabilities")
+async def embodiment_capabilities():
+    return {
+        "status": "online",
+        "connected_screens": len(manager.active_connections),
+        "expressions": ["happy", "sad", "angry", "surprised", "relaxed", "neutral"],
+        "gestures": ["wave", "nod", "heart", "thinking"],
+        "states": ["idle", "listening", "thinking", "speaking"],
+    }
+
+
+@app.post("/embodiment/event", dependencies=[Depends(verify_sync_token)])
+async def embodiment_event(payload: dict):
+    event_msg = {
+        "type": "embodiment",
+        "speak": payload.get("speak"),
+        "expression": payload.get("expression"),
+        "gesture": payload.get("gesture"),
+        "state": payload.get("state"),
+        "duration": payload.get("duration", 3.0),
+        "source": payload.get("source", "mcp"),
+    }
+    delivered = 0
+    for connection in list(manager.active_connections):
+        try:
+            await connection.send_json(event_msg)
+            delivered += 1
+        except Exception:
+            pass
+    return {"status": "ok", "delivered_to": delivered}
+
+
 @app.get("/memory/facts", dependencies=[Depends(verify_sync_token)])
 async def get_memories(category: str = None):
     try:
@@ -734,46 +859,144 @@ async def update_workspace_setting(data: dict):
 
 @app.post("/run_command", dependencies=[Depends(verify_sync_token)])
 async def run_command_endpoint(data: dict):
-    import re
+    import shlex
     import subprocess
-    cmd = data.get("command", "")
-    lower = cmd.lower().strip()
-    dangerous_patterns = [
-        r"\brm\b",
-        r"\bsudo\b",
-        r"\bcurl\b",
-        r"\bwget\b",
-        r"\bchmod\b",
-        r"\bchown\b",
-        r"[>|]"
-    ]
-    is_dangerous = any(re.search(pat, lower) for pat in dangerous_patterns)
-    if is_dangerous:
+    from tools.system_tools import (
+        open_application, close_application, get_time, get_weather,
+        get_system_stats, control_media, take_note
+    )
+    from plugins.desktop_agent import DesktopAgent
+
+    # 1. Explicit allowlist of structured actions
+    action = (data.get("action") or "").strip().lower()
+    params = data.get("params") if isinstance(data.get("params"), dict) else {}
+
+    # Backwards-compatibility: map safe proposed commands into allowlisted actions/binaries
+    raw_cmd = (data.get("command") or "").strip()
+    if not action and raw_cmd:
+        # Reject any shell chaining, subshells, redirection, or inline code execution
+        forbidden_chars = [";", "&", "|", "`", "$", "(", ")", ">", "<", "\n", "\r"]
+        if any(ch in raw_cmd for ch in forbidden_chars):
+            return {
+                "success": False,
+                "error": "Security Exception: Shell operators, subshells, and command chaining are not permitted. Only allowlisted actions are allowed.",
+                "stdout": "",
+                "stderr": ""
+            }
+        try:
+            argv = shlex.split(raw_cmd)
+        except ValueError as e:
+            return {
+                "success": False,
+                "error": f"Security Exception: Malformed command arguments ({e}).",
+                "stdout": "",
+                "stderr": ""
+            }
+
+        if not argv:
+            return {"success": False, "error": "Empty command.", "stdout": "", "stderr": ""}
+
+        binary = argv[0]
+        args = argv[1:]
+
+        # Strict read-only / safe binary allowlist (executed with shell=False)
+        ALLOWED_BINARIES = {
+            "date": [],
+            "uptime": [],
+            "whoami": [],
+            "pwd": [],
+            "ls": ["-l", "-a", "-la", "-lh", "-1"],
+            "df": ["-h"],
+            "du": ["-sh"],
+            "uname": ["-a", "-s", "-r", "-m"],
+            "sw_vers": [],
+            "git": ["status", "branch", "log", "diff", "--version"],
+        }
+
+        if binary in ("open", "xdg-open") and len(args) == 1 and args[0].startswith(("http://", "https://")):
+            out = open_application(args[0])
+            return {"success": True, "stdout": str(out), "stderr": "", "error": ""}
+
+        if binary not in ALLOWED_BINARIES:
+            return {
+                "success": False,
+                "error": f"Security Exception: '{binary}' is not in the command allowlist. Allowed actions: {', '.join(sorted(ALLOWED_BINARIES.keys()))}, or structured system actions (get_time, get_system_stats, open_url, open_app, close_app, organize_directory, list_open_windows).",
+                "stdout": "",
+                "stderr": ""
+            }
+
+        allowed_sub = ALLOWED_BINARIES[binary]
+        if binary == "git":
+            if not args or args[0] not in allowed_sub or any(a.startswith("-c") or a.startswith("--exec") for a in args):
+                return {
+                    "success": False,
+                    "error": f"Security Exception: Only read-only git subcommands ({', '.join(allowed_sub)}) are permitted.",
+                    "stdout": "",
+                    "stderr": ""
+                }
+        else:
+            for a in args:
+                if a.startswith("-") and a not in allowed_sub:
+                    return {
+                        "success": False,
+                        "error": f"Security Exception: Flag '{a}' is not permitted for '{binary}'.",
+                        "stdout": "",
+                        "stderr": ""
+                    }
+                if ".." in a or a.startswith("/etc") or a.startswith("/root") or a.startswith("/var"):
+                    return {
+                        "success": False,
+                        "error": "Security Exception: Restricted path argument.",
+                        "stdout": "",
+                        "stderr": ""
+                    }
+
+        try:
+            res = subprocess.run(argv, shell=False, capture_output=True, text=True, timeout=15)
+            return {
+                "success": res.returncode == 0,
+                "stdout": res.stdout,
+                "stderr": res.stderr,
+                "error": "" if res.returncode == 0 else f"Exit code {res.returncode}"
+            }
+        except Exception as e:
+            return {"success": False, "error": str(e), "stdout": "", "stderr": ""}
+
+    # 2. Structured Action Allowlist Dispatch
+    ALLOWED_ACTIONS = {
+        "get_time": lambda p: get_time(),
+        "get_system_stats": lambda p: get_system_stats(),
+        "get_weather": lambda p: get_weather(p.get("location", "current location")),
+        "open_app": lambda p: open_application(p.get("target", "")),
+        "close_app": lambda p: close_application(p.get("target", "")),
+        "control_media": lambda p: control_media(p.get("command", "play"), p.get("query", "")),
+        "take_note": lambda p: take_note(p.get("note", "")),
+        "list_open_windows": lambda p: DesktopAgent().list_open_windows(),
+        "organize_directory": lambda p: DesktopAgent().organize_directory(p.get("directory")),
+    }
+
+    if action not in ALLOWED_ACTIONS:
         return {
             "success": False,
-            "error": "Security Exception: This command contains restricted patterns (rm, sudo, curl, wget, chmod, redirection, or piping) and has been blocked for safety.",
-            "stdout": "",
-            "stderr": ""
-        }
-    
-    try:
-        res = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=30)
-        return {
-            "success": res.returncode == 0,
-            "stdout": res.stdout,
-            "stderr": res.stderr,
-            "error": "" if res.returncode == 0 else f"Exit code {res.returncode}"
-        }
-    except Exception as e:
-        return {
-            "success": False,
-            "error": str(e),
+            "error": f"Security Exception: Action '{action}' is not in the allowlist ({', '.join(sorted(ALLOWED_ACTIONS.keys()))}).",
             "stdout": "",
             "stderr": ""
         }
 
+    try:
+        output = ALLOWED_ACTIONS[action](params)
+        return {"success": True, "stdout": str(output), "stderr": "", "error": ""}
+    except Exception as e:
+        return {"success": False, "error": str(e), "stdout": "", "stderr": ""}
+
+async def verify_local_client(request: Request):
+    client_host = request.client.host if request.client else ""
+    if client_host not in ("127.0.0.1", "localhost", "::1"):
+        raise HTTPException(status_code=403, detail="This security setting can only be modified locally.")
+    return True
+
 # --- Security Endpoints ---
-@app.post("/security/set_passcode")
+@app.post("/security/set_passcode", dependencies=[Depends(verify_local_client)])
 async def set_passcode(data: dict):
     passcode = data.get("passcode")
     if not passcode: return {"status": "error", "message": "Passcode required"}
@@ -798,7 +1021,7 @@ async def security_status():
     stored_hash = memory.get_passcode()
     return {"is_locked": stored_hash is not None}
 
-@app.post("/upload_voice")
+@app.post("/upload_voice", dependencies=[Depends(verify_sync_token)])
 async def upload_voice(file: UploadFile = File(...)):
     try:
         os.makedirs("voices", exist_ok=True)
@@ -812,7 +1035,7 @@ async def upload_voice(file: UploadFile = File(...)):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/upload_avatar")
+@app.post("/upload_avatar", dependencies=[Depends(verify_sync_token)])
 async def upload_avatar(file: UploadFile = File(...)):
     try:
         os.makedirs("assets", exist_ok=True)
@@ -837,7 +1060,7 @@ async def get_avatar():
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/upload_pet")
+@app.post("/upload_pet", dependencies=[Depends(verify_sync_token)])
 async def upload_pet(file: UploadFile = File(...), state: str = Form(...)):
     try:
         if state not in ["idle", "listening", "thinking", "speaking"]:
@@ -878,7 +1101,7 @@ async def get_pet(state: str):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/upload_vrm")
+@app.post("/upload_vrm", dependencies=[Depends(verify_sync_token)])
 async def upload_vrm(file: UploadFile = File(...)):
     try:
         os.makedirs("assets", exist_ok=True)
@@ -912,7 +1135,7 @@ async def get_avatar_vrm():
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.delete("/avatar_vrm")
+@app.delete("/avatar_vrm", dependencies=[Depends(verify_sync_token)])
 async def delete_avatar_vrm():
     try:
         file_path = os.path.join("assets", "custom_avatar.vrm")
@@ -1084,9 +1307,13 @@ async def process_tts(request: dict):
 if __name__ == "__main__":
     should_reload = os.getenv("DEV_MODE", "false").lower() == "true"
     backend_port = int(os.getenv("PORT", 8000))
+    _write_backend_discovery(backend_port)
+    # Bind to 127.0.0.1 by default unless PAIRING_MODE=true or HOST is explicitly set
+    pairing_enabled = os.getenv("PAIRING_MODE", "false").lower() in ("true", "1", "yes")
+    bind_host = os.getenv("HOST", "0.0.0.0" if pairing_enabled else "127.0.0.1")
     uvicorn.run(
         "main:app", 
-        host="0.0.0.0", 
+        host=bind_host, 
         port=backend_port, 
         reload=should_reload, 
         reload_dirs=["."], 

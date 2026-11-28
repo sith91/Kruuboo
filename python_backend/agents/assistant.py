@@ -84,6 +84,152 @@ def _clean_memorize_tags(text: str):
     cleaned = _MEMORIZE_RE.sub('', text).strip()
     return cleaned, first_fact
 
+# ---------------------------------------------------------------------------
+# 3D Face Embodiment Tag Extraction & Semantic Inference
+# ---------------------------------------------------------------------------
+_VALID_EXPRESSIONS = {"happy", "sad", "angry", "surprised", "relaxed", "neutral"}
+_VALID_GESTURES = {"wave", "nod", "heart", "thinking"}
+_FACE_TAG_RE = _re.compile(r'\[FACE:\s*([^\]]*)\]', _re.IGNORECASE)
+
+def parse_face_tag(tag_body: str) -> dict:
+    """Parse key=value pairs inside [FACE: expression=..., gesture=...]."""
+    result = {}
+    for part in tag_body.replace(";", ",").split(","):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            k = k.strip().lower()
+            v = v.strip().lower().strip("'\"")
+            if k in ("expression", "emotion") and v in _VALID_EXPRESSIONS:
+                result["expression"] = v
+            elif k == "gesture" and v in _VALID_GESTURES:
+                result["gesture"] = v
+        else:
+            v = part.strip().lower()
+            if v in _VALID_EXPRESSIONS and "expression" not in result:
+                result["expression"] = v
+            elif v in _VALID_GESTURES and "gesture" not in result:
+                result["gesture"] = v
+    return result
+
+def infer_face_embodiment(text: str, feeling: str = "professional") -> dict:
+    """Infer facial expression and body gesture from LLM text and persona."""
+    lower = (text or "").lower().strip()
+    expression = "neutral"
+    gesture = None
+
+    if _re.match(r'^(hi|hello|hey|greetings|good morning|good afternoon|good evening|welcome|ayubowan)\b', lower):
+        return {"expression": "happy", "gesture": "wave"}
+    if _re.search(r'\b(thank|thanks|glad|pleasure|appreciate|grateful|love|care|wonderful)\b', lower):
+        return {"expression": "happy", "gesture": "heart"}
+    if _re.search(r'\b(sorry|apologize|unfortunately|afraid|sadly|regret)\b', lower):
+        return {"expression": "sad", "gesture": "nod"}
+    if _re.search(r'\b(wow|amazing|incredible|unbelievable|surprising|awesome)\b', lower):
+        return {"expression": "surprised", "gesture": "nod"}
+    if _re.search(r'\b(let\'s see|analyzing|considering|comparing|hmm|thinking|interesting question)\b', lower):
+        return {"expression": "neutral", "gesture": "thinking"}
+    if _re.match(r'^(yes|sure|of course|certainly|absolutely|definitely|got it|done|okay|alright)\b', lower):
+        return {"expression": "happy", "gesture": "nod"}
+
+    if feeling in ("energetic", "romantic"):
+        expression = "happy"
+        gesture = "nod"
+    elif feeling == "lethargic":
+        expression = "relaxed"
+    elif feeling in ("sarcastic", "arrogant"):
+        expression = "relaxed"
+        gesture = "thinking"
+    else:
+        expression = "happy" if "!" in lower else "relaxed"
+        gesture = "nod"
+
+    out = {"expression": expression}
+    if gesture:
+        out["gesture"] = gesture
+    return out
+
+def extract_and_clean_face_tags(text: str, feeling: str = "professional") -> tuple:
+    """Strip [FACE: ...] tags from text and return (cleaned_text, embodiment_dict)."""
+    embodiment = {}
+    for match in _FACE_TAG_RE.finditer(text or ""):
+        parsed = parse_face_tag(match.group(1))
+        embodiment.update(parsed)
+    cleaned = _FACE_TAG_RE.sub("", text or "").lstrip()
+    if not embodiment:
+        embodiment = infer_face_embodiment(cleaned, feeling=feeling)
+    return cleaned, embodiment
+
+class FaceTagStreamFilter:
+    """Real-time token stream filter that strips [FACE: ...] tags and extracts embodiment."""
+    def __init__(self, feeling: str = "professional"):
+        self.feeling = feeling
+        self.buffer = ""
+        self.in_tag = False
+        self.emitted_embodiment = False
+        self.collected_text = ""
+
+    def push(self, token: str) -> tuple:
+        """Return (clean_token_to_emit, embodiment_dict_or_None)."""
+        if not token:
+            return "", None
+        self.buffer += token
+        embodiment = None
+        out_chunks = []
+
+        while self.buffer:
+            if not self.in_tag:
+                idx = self.buffer.find("[")
+                if idx == -1:
+                    out_chunks.append(self.buffer)
+                    self.buffer = ""
+                else:
+                    if idx > 0:
+                        out_chunks.append(self.buffer[:idx])
+                        self.buffer = self.buffer[idx:]
+                    # Check if this could be [FACE:
+                    upper_prefix = self.buffer.upper()
+                    if upper_prefix.startswith("[FACE:"):
+                        self.in_tag = True
+                    elif len(self.buffer) < 6 and "[FACE:".startswith(upper_prefix):
+                        # Wait for more characters to decide
+                        break
+                    else:
+                        out_chunks.append(self.buffer[0])
+                        self.buffer = self.buffer[1:]
+            else:
+                end_idx = self.buffer.find("]")
+                if end_idx == -1:
+                    if len(self.buffer) > 120:
+                        # Malformed tag, flush
+                        self.in_tag = False
+                        out_chunks.append(self.buffer)
+                        self.buffer = ""
+                    break
+                else:
+                    tag_content = self.buffer[6:end_idx]
+                    self.buffer = self.buffer[end_idx + 1:].lstrip(" ")
+                    self.in_tag = False
+                    parsed = parse_face_tag(tag_content)
+                    if parsed:
+                        embodiment = parsed
+                        self.emitted_embodiment = True
+
+        clean_text = "".join(out_chunks)
+        self.collected_text += clean_text
+        if not self.emitted_embodiment and len(self.collected_text.strip()) >= 28:
+            embodiment = infer_face_embodiment(self.collected_text, feeling=self.feeling)
+            self.emitted_embodiment = True
+        return clean_text, embodiment
+
+    def flush(self) -> tuple:
+        rem = _FACE_TAG_RE.sub("", self.buffer)
+        self.buffer = ""
+        self.collected_text += rem
+        embodiment = None
+        if not self.emitted_embodiment and self.collected_text.strip():
+            embodiment = infer_face_embodiment(self.collected_text, feeling=self.feeling)
+            self.emitted_embodiment = True
+        return rem, embodiment
+
 # Plugin Registry
 from plugins.google_connectors.gmail_plugin import GmailPlugin
 _gmail_plugin = GmailPlugin()
@@ -422,8 +568,9 @@ def handle_user_query(
                 "anthropic-version": "2023-06-01",
                 "content-type": "application/json"
             }
+            target_model = resolve_model_name("anthropic", model)
             payload = {
-                "model": "claude-3-5-sonnet-20240620",
+                "model": target_model,
                 "max_tokens": 1024,
                 "messages": [
                     {
@@ -794,10 +941,19 @@ def handle_user_query(
         "Do NOT invent or append fake website links, URLs, or markdown link lists unless web search results are provided.\n"
     )
 
+    face_rule = (
+        "3D FACE EMBODIMENT RULE: You control a 3D avatar face and body. "
+        "At the very beginning of your reply, include one face tag: "
+        "[FACE: expression=happy|sad|angry|surprised|relaxed|neutral, gesture=wave|nod|heart|thinking] "
+        "matching your tone (e.g., [FACE: expression=happy, gesture=wave] for greetings, "
+        "[FACE: expression=happy, gesture=heart] for warmth/thanks, [FACE: expression=relaxed, gesture=nod] for helpful answers). "
+    )
+
     system_prompt = (
         f"Your name is {assistant_name}. You are {assistant_name}, a friendly, intelligent personal AI assistant. "
         f"{current_persona} Respond in {response_language}. "
         "Keep your response natural, helpful, concise, and direct. "
+        f"{face_rule}"
         "If the user shares personal info, preferences, or facts to remember, respond naturally and append [MEMORIZE: fact] at the end. "
         f"{scripting_rule}"
         f"IDENTITY RULE: Never deny your identity. Embrace your persona as {assistant_name}. "
@@ -899,6 +1055,7 @@ def handle_user_query(
 
         import re
         response_text, memorize_fact = _clean_memorize_tags(response_text)
+        response_text, _ = extract_and_clean_face_tags(response_text, feeling=feeling)
         if memorize_fact:
             memory.save_fact(memorize_fact, category="personal")
 
@@ -1023,8 +1180,9 @@ async def stream_user_query(
                 "anthropic-version": "2023-06-01",
                 "content-type": "application/json"
             }
+            target_model = resolve_model_name("anthropic", model)
             payload = {
-                "model": "claude-3-5-sonnet-20240620",
+                "model": target_model,
                 "max_tokens": 1024,
                 "messages": [
                     {
@@ -1434,10 +1592,19 @@ async def stream_user_query(
         "Do NOT invent or append fake website links, URLs, or markdown link lists unless web search results are provided.\n"
     )
 
+    face_rule = (
+        "3D FACE EMBODIMENT RULE: You control a 3D avatar face and body. "
+        "At the very beginning of your reply, include one face tag: "
+        "[FACE: expression=happy|sad|angry|surprised|relaxed|neutral, gesture=wave|nod|heart|thinking] "
+        "matching your tone (e.g., [FACE: expression=happy, gesture=wave] for greetings, "
+        "[FACE: expression=happy, gesture=heart] for warmth/thanks, [FACE: expression=relaxed, gesture=nod] for helpful answers). "
+    )
+
     system_prompt = (
         f"Your name is {assistant_name}. You are {assistant_name}, a friendly, intelligent personal AI assistant. "
         f"{current_persona} Respond in {response_language}. "
         "Keep your response natural, helpful, concise, and direct. "
+        f"{face_rule}"
         "If the user shares personal info, preferences, or facts to remember, respond naturally and append [MEMORIZE: fact] at the end. "
         f"{scripting_rule}"
         f"IDENTITY RULE: Never deny your identity. Embrace your persona as {assistant_name}. "
@@ -1458,6 +1625,7 @@ async def stream_user_query(
         messages = _scrub_messages(messages)
 
     full_response = ""
+    face_filter = FaceTagStreamFilter(feeling=feeling)
     try:
         provider_cfg = find_provider(provider)
         env_api_key = resolve_api_key(provider, api_key)
@@ -1470,9 +1638,14 @@ async def stream_user_query(
             client = OpenAI(api_key=final_api_key, base_url=base_url) if base_url else OpenAI(api_key=final_api_key)
             stream = client.chat.completions.create(model=target_model, messages=messages, stream=True)
             for chunk in stream:
-                token = chunk.choices[0].delta.content or ""
-                full_response += token
-                yield json.dumps({"token": token, "action": action}) + "\n"
+                raw_token = chunk.choices[0].delta.content or ""
+                token, emb = face_filter.push(raw_token)
+                if token or emb:
+                    full_response += token
+                    payload_chunk = {"token": token, "action": action}
+                    if emb:
+                        payload_chunk["embodiment"] = emb
+                    yield json.dumps(payload_chunk) + "\n"
         elif provider.lower() == "gemini" and final_api_key:
             import requests
             gem_model = _resolve_gemini_model(model)
@@ -1505,9 +1678,14 @@ async def stream_user_query(
                                     chunk_data = json.loads(json_str)
                                     parts = chunk_data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
                                     if parts and "text" in parts[0]:
-                                        token = parts[0]["text"]
-                                        full_response += token
-                                        yield json.dumps({"token": token, "action": action}) + "\n"
+                                        raw_token = parts[0]["text"]
+                                        token, emb = face_filter.push(raw_token)
+                                        if token or emb:
+                                            full_response += token
+                                            payload_chunk = {"token": token, "action": action}
+                                            if emb:
+                                                payload_chunk["embodiment"] = emb
+                                            yield json.dumps(payload_chunk) + "\n"
                                 except Exception as err:
                                     print(f"Gemini stream chunk parse warning: {err}")
             else:
@@ -1521,14 +1699,16 @@ async def stream_user_query(
                 if m["role"] == "system": anth_system += m["content"] + "\n"
                 else: anthropic_messages.append(m)
             
+            target_model = resolve_model_name("anthropic", model)
             resp = requests.post(
                 "https://api.anthropic.com/v1/messages",
                 headers={"x-api-key": final_api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
-                json={"model": "claude-3-5-sonnet-20240620", "system": anth_system, "messages": anthropic_messages, "max_tokens": 1024}
+                json={"model": target_model, "system": anth_system, "messages": anthropic_messages, "max_tokens": 1024}
             )
             data = resp.json()
-            full_response = data["content"][0]["text"] if "content" in data else f"Anthropic Error: {data}"
-            yield json.dumps({"token": full_response, "action": action}) + "\n"
+            raw_text = data["content"][0]["text"] if "content" in data else f"Anthropic Error: {data}"
+            full_response, emb = extract_and_clean_face_tags(raw_text, feeling=feeling)
+            yield json.dumps({"token": full_response, "action": action, "embodiment": emb}) + "\n"
         else:
             from agents.local_llm import LocalLLM
             from plugins.local_intelligence import StreamCleaner
@@ -1545,27 +1725,46 @@ async def stream_user_query(
             ):
                 safe_chunk = cleaner.push(token)
                 if safe_chunk:
-                    full_response += safe_chunk
-                    yield json.dumps({"token": safe_chunk, "action": action}) + "\n"
+                    clean_tok, emb = face_filter.push(safe_chunk)
+                    if clean_tok or emb:
+                        full_response += clean_tok
+                        payload_chunk = {"token": clean_tok, "action": action}
+                        if emb:
+                            payload_chunk["embodiment"] = emb
+                        yield json.dumps(payload_chunk) + "\n"
                 if cleaner.is_stopped():
                     break
 
             safe_tail = cleaner.flush()
             if safe_tail:
-                full_response += safe_tail
-                yield json.dumps({"token": safe_tail, "action": action}) + "\n"
+                clean_tok, emb = face_filter.push(safe_tail)
+                if clean_tok or emb:
+                    full_response += clean_tok
+                    payload_chunk = {"token": clean_tok, "action": action}
+                    if emb:
+                        payload_chunk["embodiment"] = emb
+                    yield json.dumps(payload_chunk) + "\n"
 
             # Post-clean full_response to eliminate any leaked meta commentary
             full_response = LocalIntelligencePlugin.clean_local_response(full_response)
 
+        rem_tok, rem_emb = face_filter.flush()
+        if rem_tok or rem_emb:
+            full_response += rem_tok
+            payload_chunk = {"token": rem_tok, "action": action}
+            if rem_emb:
+                payload_chunk["embodiment"] = rem_emb
+            yield json.dumps(payload_chunk) + "\n"
+
         import re
         full_response, memorize_fact = _clean_memorize_tags(full_response)
+        full_response, final_emb = extract_and_clean_face_tags(full_response, feeling=feeling)
         if memorize_fact:
             memory.save_fact(memorize_fact, category="personal")
 
         memory.add_message(chat_id, "user", query)
         memory.add_message(chat_id, "assistant", full_response)
-        yield json.dumps({"action": "stream_done", "full_response": full_response}) + "\n"
+        yield json.dumps({"action": "stream_done", "full_response": full_response, "embodiment": final_emb}) + "\n"
 
     except Exception as e:
         friendly_err = format_api_error(e, provider, model)

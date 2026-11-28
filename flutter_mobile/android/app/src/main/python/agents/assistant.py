@@ -1046,10 +1046,11 @@ async def stream_user_query(
                 if m["role"] == "system": anth_system += m["content"] + "\n"
                 else: anthropic_messages.append(m)
             
+            target_model = resolve_model_name("anthropic", model)
             resp = requests.post(
                 "https://api.anthropic.com/v1/messages",
                 headers={"x-api-key": final_api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
-                json={"model": "claude-3-5-sonnet-20240620", "system": anth_system, "messages": anthropic_messages, "max_tokens": 1024}
+                json={"model": target_model, "system": anth_system, "messages": anthropic_messages, "max_tokens": 1024}
             )
             data = resp.json()
             full_response = data["content"][0]["text"] if "content" in data else f"Anthropic Error: {data}"

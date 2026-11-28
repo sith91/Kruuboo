@@ -28,3 +28,4 @@ transformers<4.40.0
 numpy
 scikit-learn
 opencv-python-headless
+mcp>=1.0.0

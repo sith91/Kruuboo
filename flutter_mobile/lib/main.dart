@@ -448,6 +448,33 @@ class _MainScreenState extends State<MainScreen> {
             _messages.add({"role": role, "content": content});
           });
           _scrollToBottom();
+        } else if (event['type'] == 'embodiment') {
+          final String? expr = event['expression']?.toString();
+          final String? gest = event['gesture']?.toString();
+          final String? stateStr = event['state']?.toString();
+          final String? speakText = event['speak']?.toString();
+          setState(() {
+            if (expr != null && expr.isNotEmpty) {
+              _currentEmotion = expr;
+            }
+            if (gest != null && gest.isNotEmpty) {
+              _currentGesture = gest;
+              _gestureTriggerId++;
+            }
+            if (stateStr == 'idle') _orbState = OrbState.idle;
+            else if (stateStr == 'listening') _orbState = OrbState.listening;
+            else if (stateStr == 'thinking') _orbState = OrbState.thinking;
+            else if (stateStr == 'speaking') _orbState = OrbState.speaking;
+          });
+          _overlayService.shareDataToOverlay({
+            if (stateStr != null) 'state': stateStr,
+            'emotion': _currentEmotion,
+            if (gest != null) 'gesture': gest,
+            if (gest != null) 'gestureTriggerId': _gestureTriggerId,
+          });
+          if (speakText != null && speakText.trim().isNotEmpty) {
+            _speak(speakText);
+          }
         }
       } catch (e) {
         debugPrint("WS Error: $e");

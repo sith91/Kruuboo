@@ -456,6 +456,8 @@
         // Conversational co-speech kinesics variables
         let manualGesture = null;
         let manualGestureTimer = 0;
+        let manualExpression = null;
+        let manualExpressionTimer = 0;
         let speechPhraseTimer = 0;
         let speechPhraseDuration = 3.2;
         let speechGestureIndex = 0;
@@ -1169,8 +1171,20 @@
                 }
 
                 // 4. Emotional Expression States
+                if (manualExpression) {
+                    manualExpressionTimer -= delta;
+                    if (manualExpressionTimer <= 0) manualExpression = null;
+                }
                 if (currentVrm.expressionManager) {
-                    if (currentOrbState === 'listening') {
+                    ['happy', 'sad', 'angry', 'surprised', 'relaxed', 'neutral'].forEach(expr => {
+                        currentVrm.expressionManager.setValue(expr, 0.0);
+                    });
+                    if (manualExpression) {
+                        currentVrm.expressionManager.setValue(manualExpression, 0.85);
+                        if (manualExpression !== 'neutral') {
+                            currentVrm.expressionManager.setValue('neutral', 0.15);
+                        }
+                    } else if (currentOrbState === 'listening') {
                         currentVrm.expressionManager.setValue('happy', 0.35);
                         currentVrm.expressionManager.setValue('surprised', 0.25);
                         currentVrm.expressionManager.setValue('neutral', 0.4);
@@ -1877,6 +1891,30 @@
                     finishVoiceInteraction(queryToSend);
                 }
             };
+            ws.addEventListener('message', (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    if (data.type === 'embodiment') {
+                        const dur = Number(data.duration) || 3.0;
+                        if (data.expression) {
+                            manualExpression = data.expression;
+                            manualExpressionTimer = dur;
+                        }
+                        if (data.state) {
+                            if (!(data.state === 'idle' && data.source === 'llm' && isAgentSpeaking)) {
+                                setLocalOrbStatus(data.state);
+                            }
+                        }
+                        if (data.speak) {
+                            speakText(data.speak);
+                        }
+                        if (data.gesture) {
+                            manualGesture = data.gesture;
+                            manualGestureTimer = dur;
+                        }
+                    }
+                } catch (e) {}
+            });
             ws.onclose = () => setTimeout(setupWebSocket, 3000);
             ws.onerror = (e) => console.error("Orb WS Error:", e);
         }

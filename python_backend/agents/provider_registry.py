@@ -54,7 +54,7 @@ _REGISTERED_PROVIDERS: List[ProviderConfig] = [
         name="anthropic",
         aliases=["anthropic", "claude"],
         base_url="https://api.anthropic.com/v1",
-        default_model="claude-3-5-sonnet-20240620",
+        default_model="claude-sonnet-5-5",
         env_keys=["ANTHROPIC_API_KEY"],
         billing_portal="console.anthropic.com",
         is_openai_compatible=False,
@@ -225,12 +225,14 @@ def resolve_api_key(provider_name: str, user_key: Optional[str] = None) -> str:
 
 def resolve_model_name(provider_name: str, requested_model: Optional[str] = None) -> str:
     """Resolve active model name with sensible fallbacks."""
+    cfg = find_provider(provider_name)
     if requested_model and requested_model.strip():
         req = requested_model.strip()
-        # If user passed a generic string like 'default' or matches provider alias
-        if req.lower() not in ["default", "custom"]:
+        req_lower = req.lower()
+        # If user passed a generic string like 'default' or a legacy/alias model ID
+        generic_or_legacy = {"default", "custom", "claude-3", "claude", "claude-3-5-sonnet-20240620", "claude-3-5-sonnet-20241022"}
+        if req_lower not in generic_or_legacy:
             return req
-    cfg = find_provider(provider_name)
     if cfg:
         return cfg.default_model
     return requested_model or "gpt-4o-mini"
